@@ -75,6 +75,12 @@ endif()
 target_link_libraries(tesworld_core PRIVATE tesworld_profiling)
 tesworld_warnings(tesworld_core)
 
+# Plugins exactly: every container read strictly, and written. Core's parser is the fast one, for worlds.
+add_library(tesworld_plugin STATIC src/plugin/PluginTree.cpp)
+add_library(tesworld::plugin ALIAS tesworld_plugin)
+target_link_libraries(tesworld_plugin PUBLIC tesworld_core PRIVATE ZLIB::ZLIB)
+tesworld_warnings(tesworld_plugin)
+
 # A staged, budgeted work pipeline and a shared asset cache: the part of SARP's streaming that isn't its renderer.
 add_library(tesworld_pipeline INTERFACE)
 add_library(tesworld::pipeline ALIAS tesworld_pipeline)
@@ -219,6 +225,12 @@ if(TESWORLD_WITH_GPU)
 		target_compile_definitions(tesworld_gpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 	endif()
 	tesworld_warnings(tesworld_gpu)
+endif()
+
+if(TESWORLD_BUILD_TOOLS)
+	add_executable(tesworld-plugindump tools/PluginDump.cpp)
+	target_link_libraries(tesworld-plugindump PRIVATE tesworld_plugin)
+	tesworld_warnings(tesworld-plugindump)
 endif()
 
 if(TESWORLD_BUILD_TOOLS AND TESWORLD_WITH_TEXTURE)

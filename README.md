@@ -7,6 +7,7 @@ textures. Shared by [SARP](https://github.com/panthuncia/SARP), which renders Sk
 | Target | What it holds | Links |
 | --- | --- | --- |
 | `tesworld::core` | `Plugins.h`: load order, the plugin parser, the static world snapshot, SARP's terrain build. `Terrain.h`: a worldspace's height lattice. `Scene.h`: LOD settings and blocks. `GrassCache.h`: No Grass In Objects' grass cache. `Seasons.h`: Seasons of Skyrim's settings, swap files and generated winter swaps. `Platform.h`: mapped files. `Math.h`. | TBB, zlib |
+| `tesworld::plugin` | `PluginTree.h`: plugin containers (groups, records, subrecords, XXXX, compression) read strictly and written, for tools that copy or make records. A file it can't account for in full is refused with an offset, where the world parser skips. It knows no record's meaning. | core, zlib |
 | `tesworld::vfs` | `Vfs.h`: BSA archives read into memory, loose files over archives in the game's order. | core, zlib, lz4 |
 | `tesworld::texture` | `Texture.h`: bounded read-only DDS header/payload observations (`InspectDds`, 2D/single cubemaps, 16384 per side, 256 MiB), DDS to and from RGBA8 mip chains (block formats encoded in bands across the cores; `EncodeOptions` cancels encodes and decodes between bands), sampling as a GPU samples. `TextureEncoder.h`: chains encoded to DDS out of the caller's way, on the CPU or the GPU. `Stochastic.h`: SARP's histogram-preserving stochastic textures. `TerrainMaterial.h`: the landscape's painted material evaluated on the CPU as BasicRenderer's terrain shader evaluates it, and its layers' textures found as SARP finds them. `TerrainBake.h`: terrain LOD's diffuse and normal maps baked from it, by a baker on the CPU or the GPU. `CommunityShadersPBR.h`: Community Shaders' PBR data. | core, vfs, DirectXTex, nlohmann-json, TBB |
 | `tesworld::atlas` | `Atlas.h`: xatlas (panthuncia's fork, which grows charts incrementally) charting meshes and packing rectangles into pages, and a rasterizer for baking into them. Meshes are packed together, or each by itself on every core and then placed as rectangles (`Packing::PerMesh`, many times quicker for many meshes). | core, xatlas (one thread an atlas), TBB |
@@ -36,6 +37,8 @@ The terrain material and stochastic textures are BasicRenderer's (`terrainCommon
 Built with the library (`TESWORLD_BUILD_TOOLS`), for looking at game data and generated output:
 
 - `tesworld-extract <data> <out> <game path>...`: files as the game sees them (loose over BSA).
+- `tesworld-plugindump <plugin>`: its groups, records and subrecords. `--check <plugin or folder>...` reads each strictly and
+  rebuilds it with every header made anew, which must give the same bytes.
 - `tesworld-nifdump <nif>...`: a NIF's scene graph, vertex formats, shaders, segments.
 - `tesworld-dds2png <dds> <png> [level]`.
 - `tesworld-topdown <png> <size> <data>... -- <mesh>...`: meshes rendered from above with their textures.
