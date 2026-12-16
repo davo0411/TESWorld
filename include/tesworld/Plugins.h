@@ -439,6 +439,8 @@ namespace tesworld
 		std::optional<FormID> enableParent;
 		std::uint32_t enableParentFlags{ 0 };
 		std::optional<FormID> emittance;
+		// XRDS: what a light's reference adds to its base's radius.
+		std::optional<float> radius;
 		// The plugin whose version this is (the winning one, in a snapshot), and its record's form version.
 		FileID sourceFile{};
 		std::uint16_t formVersion{ 0 };

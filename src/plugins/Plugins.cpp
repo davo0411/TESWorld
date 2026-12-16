@@ -61,6 +61,7 @@ namespace tesworld
 		constexpr FourCC SIG_XSCL = MakeFourCC('X', 'S', 'C', 'L');
 		constexpr FourCC SIG_XESP = MakeFourCC('X', 'E', 'S', 'P');
 		constexpr FourCC SIG_XEMI = MakeFourCC('X', 'E', 'M', 'I');
+		constexpr FourCC SIG_XRDS = MakeFourCC('X', 'R', 'D', 'S');
 		constexpr FourCC SIG_REGN = MakeFourCC('R', 'E', 'G', 'N');
 		constexpr FourCC SIG_STAT = MakeFourCC('S', 'T', 'A', 'T');
 		constexpr FourCC SIG_MSTT = MakeFourCC('M', 'S', 'T', 'T');
@@ -408,7 +409,7 @@ namespace tesworld
 				       a_subrecordSignature == SIG_VTXT;
 			}
 			if (a_recordSignature == SIG_REFR || a_recordSignature == SIG_ACHR) {
-				return a_subrecordSignature == SIG_NAME || a_subrecordSignature == SIG_DATA || a_subrecordSignature == SIG_XSCL || a_subrecordSignature == SIG_XESP || a_subrecordSignature == SIG_XEMI;
+				return a_subrecordSignature == SIG_NAME || a_subrecordSignature == SIG_DATA || a_subrecordSignature == SIG_XSCL || a_subrecordSignature == SIG_XESP || a_subrecordSignature == SIG_XEMI || a_subrecordSignature == SIG_XRDS;
 			}
 			return false;
 		}
@@ -1291,6 +1292,8 @@ namespace tesworld
 			}
 			if (const auto* xemi = FindSubrecord(a_record, SIG_XEMI); xemi && xemi->size >= 4)
 				info.emittance = ConvertRecordLocalFormID(FormID{ReadLE<std::uint32_t>(SubrecordData(a_record, *xemi), 0)}, a_record);
+			if (const auto* xrds = FindSubrecord(a_record, SIG_XRDS); xrds && xrds->size >= 4)
+				info.radius = ReadLE<float>(SubrecordData(a_record, *xrds), 0);
 			return info;
 		}
 
@@ -1656,6 +1659,8 @@ namespace tesworld
 					info.enableParentFlags = ReadLE<std::uint32_t>(payload, 4);
 				} else if (subrecord.signature == SIG_XEMI && payload.size() >= 4) {
 					info.emittance = ConvertContextLocalFormID(FormID{ReadLE<std::uint32_t>(payload, 0)}, a_sourceFileID, a_sourceMasterFileIDs);
+				} else if (subrecord.signature == SIG_XRDS && payload.size() >= 4) {
+					info.radius = ReadLE<float>(payload, 0);
 				}
 			}
 
