@@ -79,6 +79,7 @@ tesworld_warnings(tesworld_core)
 add_library(tesworld_plugin STATIC
 	src/plugin/LoadOrder.cpp
 	src/plugin/PluginTree.cpp
+	src/plugin/PluginWorld.cpp
 	src/plugin/PluginWriter.cpp
 	src/plugin/RecordDescriptions.cpp
 )
