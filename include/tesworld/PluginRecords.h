@@ -69,6 +69,25 @@ namespace tesworld::plugin
 		friend bool operator==(const EnableParent&, const EnableParent&) = default;
 	};
 
+	// A WRLD's RNAM, one for each cell with large references: those drawn at full detail past the loaded cells when the
+	// cell is loaded. Each is listed with the cell it stands in. The file has every Y before its X.
+	struct LargeReference
+	{
+		std::uint32_t formID{ 0 };
+		std::int16_t x{ 0 };
+		std::int16_t y{ 0 };
+
+		friend bool operator==(const LargeReference&, const LargeReference&) = default;
+	};
+	struct LargeReferences
+	{
+		std::int16_t x{ 0 };
+		std::int16_t y{ 0 };
+		std::vector<LargeReference> references;
+
+		friend bool operator==(const LargeReferences&, const LargeReferences&) = default;
+	};
+
 	template <class T>
 	[[nodiscard]] T Decode(std::span<const std::uint8_t> a_data);   // throws RecordError
 	template <class T>
@@ -78,10 +97,12 @@ namespace tesworld::plugin
 	extern template CellGrid Decode<CellGrid>(std::span<const std::uint8_t>);
 	extern template Placement Decode<Placement>(std::span<const std::uint8_t>);
 	extern template EnableParent Decode<EnableParent>(std::span<const std::uint8_t>);
+	extern template LargeReferences Decode<LargeReferences>(std::span<const std::uint8_t>);
 	extern template std::vector<std::uint8_t> Encode<FileStats>(const FileStats&);
 	extern template std::vector<std::uint8_t> Encode<CellGrid>(const CellGrid&);
 	extern template std::vector<std::uint8_t> Encode<Placement>(const Placement&);
 	extern template std::vector<std::uint8_t> Encode<EnableParent>(const EnableParent&);
+	extern template std::vector<std::uint8_t> Encode<LargeReferences>(const LargeReferences&);
 
 	// ---- Records.
 

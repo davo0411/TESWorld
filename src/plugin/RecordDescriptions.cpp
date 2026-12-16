@@ -1,4 +1,5 @@
 #include "Layout.h"
+#include "tesworld/PluginScripts.h"
 
 #include <array>
 #include <cstddef>
@@ -21,6 +22,187 @@ namespace tesworld::plugin
 			Field<&Placement::angleX>, Field<&Placement::angleY>, Field<&Placement::angleZ>>;
 		using EnableParentLayout = Payload<LinkField<&EnableParent::reference>, Field<&EnableParent::flags>>;
 
+		// RNAM: the cell and its references, with a count. Every pair is Y first: of 189,704 references in Skyrim.esm whose
+		// X and Y differ, all are in the cell they're listed for that way round, and none the other.
+		struct LargeReferencesLayout
+		{
+			static bool Read(std::span<const std::uint8_t> a_data, LargeReferences& a_value)
+			{
+				Cursor cursor{ a_data };
+				std::uint32_t count{};
+				if (!cursor.Read(a_value.y) || !cursor.Read(a_value.x) || !cursor.Read(count) || cursor.Left() != std::size_t{ count } * 8) return false;
+				a_value.references.resize(count);
+				return std::ranges::all_of(a_value.references, [&](LargeReference& a_one) { return cursor.Read(a_one.formID) && cursor.Read(a_one.y) && cursor.Read(a_one.x); });
+			}
+			static std::vector<std::uint8_t> Write(const LargeReferences& a_value)
+			{
+				std::vector<std::uint8_t> bytes;
+				Append(bytes, a_value.y);
+				Append(bytes, a_value.x);
+				Append(bytes, static_cast<std::uint32_t>(a_value.references.size()));
+				for (const auto& one : a_value.references) {
+					Append(bytes, one.formID);
+					Append(bytes, one.y);
+					Append(bytes, one.x);
+				}
+				return bytes;
+			}
+		};
+
+		// Scripts as values (PluginScripts.h): what ScriptsLayout walks, of version 5 and object format 2.
+		struct ScriptValues
+		{
+			static constexpr std::int16_t kVersion = 5;
+			static constexpr std::int16_t kFormat = 2;
+
+			static bool ReadText(Cursor& a_cursor, std::string& a_text)
+			{
+				std::uint16_t length{};
+				if (!a_cursor.Read(length)) return false;
+				const auto at = a_cursor.at;
+				if (!a_cursor.Skip(length)) return false;
+				a_text.assign(reinterpret_cast<const char*>(a_cursor.data.data()) + at, length);
+				return true;
+			}
+			static void WriteCount(std::vector<std::uint8_t>& a_bytes, std::size_t a_count, const char* a_what)
+			{
+				if (a_count > 0xFFFF) throw RecordError(std::string("too many ") + a_what + " in a script: " + std::to_string(a_count));
+				Append(a_bytes, static_cast<std::uint16_t>(a_count));
+			}
+			static void WriteText(std::vector<std::uint8_t>& a_bytes, const std::string& a_text)
+			{
+				WriteCount(a_bytes, a_text.size(), "characters");
+				a_bytes.insert(a_bytes.end(), a_text.begin(), a_text.end());
+			}
+
+			// Two bytes of nothing, the alias, the FormID.
+			static bool ReadObject(Cursor& a_cursor, ScriptObject& a_object)
+			{
+				std::uint16_t unused{};
+				return a_cursor.Read(unused) && unused == 0 && a_cursor.Read(a_object.alias) && a_cursor.Read(a_object.formID);
+			}
+			static void WriteObject(std::vector<std::uint8_t>& a_bytes, const ScriptObject& a_object)
+			{
+				Append(a_bytes, std::uint16_t{ 0 });
+				Append(a_bytes, a_object.alias);
+				Append(a_bytes, a_object.formID);
+			}
+
+			static bool ReadProperty(Cursor& a_cursor, ScriptProperty& a_property)
+			{
+				std::uint8_t type{};
+				if (!ReadText(a_cursor, a_property.name) || !a_cursor.Read(type) || !a_cursor.Read(a_property.flags)) return false;
+				switch (type) {
+				case 1: return ReadObject(a_cursor, a_property.value.emplace<ScriptObject>());
+				case 2: return ReadText(a_cursor, a_property.value.emplace<std::string>());
+				case 3: return a_cursor.Read(a_property.value.emplace<std::int32_t>());
+				case 4: return a_cursor.Read(a_property.value.emplace<float>());
+				case 5: {
+					std::uint8_t set{};
+					if (!a_cursor.Read(set) || set > 1) return false;
+					a_property.value = set == 1;
+					return true;
+				}
+				default: return false;
+				}
+			}
+			static void WriteProperty(std::vector<std::uint8_t>& a_bytes, const ScriptProperty& a_property)
+			{
+				WriteText(a_bytes, a_property.name);
+				Append(a_bytes, static_cast<std::uint8_t>(a_property.value.index() + 1));   // the variant is in the types' order
+				Append(a_bytes, a_property.flags);
+				if (const auto* object = std::get_if<ScriptObject>(&a_property.value)) WriteObject(a_bytes, *object);
+				else if (const auto* text = std::get_if<std::string>(&a_property.value)) WriteText(a_bytes, *text);
+				else if (const auto* number = std::get_if<std::int32_t>(&a_property.value)) Append(a_bytes, *number);
+				else if (const auto* real = std::get_if<float>(&a_property.value)) Append(a_bytes, *real);
+				else Append(a_bytes, static_cast<std::uint8_t>(std::get<bool>(a_property.value) ? 1 : 0));
+			}
+
+			static bool ReadList(Cursor& a_cursor, std::vector<Script>& a_scripts)
+			{
+				std::int16_t version{};
+				std::int16_t format{};
+				std::uint16_t count{};
+				if (!a_cursor.Read(version) || version != kVersion || !a_cursor.Read(format) || format != kFormat || !a_cursor.Read(count)) return false;
+				for (std::uint16_t i = 0; i < count; ++i) {
+					auto& script = a_scripts.emplace_back();
+					std::uint16_t properties{};
+					if (!ReadText(a_cursor, script.name) || !a_cursor.Read(script.flags) || !a_cursor.Read(properties)) return false;
+					for (std::uint16_t p = 0; p < properties; ++p) {
+						if (!ReadProperty(a_cursor, script.properties.emplace_back())) return false;
+					}
+				}
+				return true;
+			}
+			static void WriteList(std::vector<std::uint8_t>& a_bytes, const std::vector<Script>& a_scripts)
+			{
+				Append(a_bytes, kVersion);
+				Append(a_bytes, kFormat);
+				WriteCount(a_bytes, a_scripts.size(), "scripts");
+				for (const auto& script : a_scripts) {
+					WriteText(a_bytes, script.name);
+					Append(a_bytes, script.flags);
+					WriteCount(a_bytes, script.properties.size(), "properties");
+					for (const auto& property : script.properties) WriteProperty(a_bytes, property);
+				}
+			}
+		};
+
+		struct RecordScriptsLayout
+		{
+			static bool Read(std::span<const std::uint8_t> a_data, RecordScripts& a_value)
+			{
+				Cursor cursor{ a_data };
+				return ScriptValues::ReadList(cursor, a_value.scripts) && cursor.Left() == 0;
+			}
+			static std::vector<std::uint8_t> Write(const RecordScripts& a_value)
+			{
+				std::vector<std::uint8_t> bytes;
+				ScriptValues::WriteList(bytes, a_value.scripts);
+				return bytes;
+			}
+		};
+
+		// After the scripts: the fragments' version, how many, their script's name (here none), then the aliases.
+		struct QuestScriptValuesLayout
+		{
+			static constexpr std::int8_t kFragmentVersion = 2;
+
+			static bool Read(std::span<const std::uint8_t> a_data, QuestScripts& a_value)
+			{
+				Cursor cursor{ a_data };
+				std::int8_t version{};
+				std::uint16_t fragments{};
+				std::uint16_t name{};
+				std::uint16_t aliases{};
+				if (!ScriptValues::ReadList(cursor, a_value.scripts) || !cursor.Read(version) || version != kFragmentVersion || !cursor.Read(fragments) || fragments != 0 ||
+					!cursor.Read(name) || name != 0 || !cursor.Read(aliases)) return false;
+				for (std::uint16_t i = 0; i < aliases; ++i) {
+					ScriptObject owner;
+					if (!ScriptValues::ReadObject(cursor, owner) || (i != 0 && owner.formID != a_value.quest)) return false;
+					a_value.quest = owner.formID;
+					auto& alias = a_value.aliases.emplace_back(AliasScripts{ .alias = owner.alias });
+					if (!ScriptValues::ReadList(cursor, alias.scripts)) return false;
+				}
+				return cursor.Left() == 0;
+			}
+			static std::vector<std::uint8_t> Write(const QuestScripts& a_value)
+			{
+				std::vector<std::uint8_t> bytes;
+				ScriptValues::WriteList(bytes, a_value.scripts);
+				Append(bytes, kFragmentVersion);
+				Append(bytes, std::uint16_t{ 0 });
+				Append(bytes, std::uint16_t{ 0 });
+				ScriptValues::WriteCount(bytes, a_value.aliases.size(), "aliases");
+				for (const auto& alias : a_value.aliases) {
+					if (a_value.quest == 0) throw RecordError("a quest's alias scripts need the quest's own FormID");
+					ScriptValues::WriteObject(bytes, { a_value.quest, alias.alias });
+					ScriptValues::WriteList(bytes, alias.scripts);
+				}
+				return bytes;
+			}
+		};
+
 		template <class T>
 		struct LayoutOf;
 		template <>
@@ -31,12 +213,18 @@ namespace tesworld::plugin
 		struct LayoutOf<Placement> { using Type = PlacementLayout; };
 		template <>
 		struct LayoutOf<EnableParent> { using Type = EnableParentLayout; };
+		template <>
+		struct LayoutOf<LargeReferences> { using Type = LargeReferencesLayout; };
+		template <>
+		struct LayoutOf<RecordScripts> { using Type = RecordScriptsLayout; };
+		template <>
+		struct LayoutOf<QuestScripts> { using Type = QuestScriptValuesLayout; };
 
 		// ---- Payloads that branch
 
 		// VMAD: the scripts attached to a record and their properties. Only the form without the fragments that topics,
-		// packages, perks and scenes append: those would be bytes left over, so refused. A quest's is QuestScripts.
-		struct Scripts
+		// packages, perks and scenes append: those would be bytes left over, so refused. A quest's is QuestScriptsLayout.
+		struct ScriptsLayout
 		{
 			static bool Entry(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t a_version, std::int16_t a_format)
 			{
@@ -100,12 +288,12 @@ namespace tesworld::plugin
 
 		// A quest's VMAD: its scripts, then a version, how many stages run a fragment, the fragments' script, each
 		// fragment (stage, index, its script and function), and the scripts of its aliases, each led by the alias.
-		struct QuestScripts
+		struct QuestScriptsLayout
 		{
 			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
 			{
 				std::int16_t format{};
-				if (!Scripts::List(a_cursor, a_visitor, format)) return false;
+				if (!ScriptsLayout::List(a_cursor, a_visitor, format)) return false;
 				if (a_cursor.Left() == 0) return true;
 				std::int8_t version{};
 				std::uint16_t fragments{};
@@ -116,7 +304,7 @@ namespace tesworld::plugin
 				std::uint16_t aliases{};
 				if (!a_cursor.Read(aliases)) return false;
 				for (std::uint16_t a = 0; a < aliases; ++a) {
-					if (!Scripts::Object(a_cursor, a_visitor, format) || !Scripts::List(a_cursor, a_visitor, format)) return false;
+					if (!ScriptsLayout::Object(a_cursor, a_visitor, format) || !ScriptsLayout::List(a_cursor, a_visitor, format)) return false;
 				}
 				return true;
 			}
@@ -161,7 +349,7 @@ namespace tesworld::plugin
 		// ---- Subrecords many records share
 
 		constexpr auto kEditorID = Sub<"EDID", Rest>();
-		constexpr auto kScripts = Since(18, Older::Refuse, Sub<"VMAD", Scripts>());
+		constexpr auto kScripts = Since(18, Older::Refuse, Sub<"VMAD", ScriptsLayout>());
 		constexpr auto kBounds = Sub<"OBND", Bytes<12>>();
 		constexpr auto kFullName = Localized<"FULL">();
 
@@ -334,7 +522,7 @@ namespace tesworld::plugin
 		// A quest with nothing but scripts and aliases that are a given reference, as DynDOLOD's two are. Conditions,
 		// stages, objectives and the other ways to fill an alias aren't described.
 		constexpr SubrecordDescription kQUST[]{
-			kEditorID, Since(18, Older::Refuse, SubOf<"VMAD", Payload<QuestScripts>>()), kFullName,
+			kEditorID, Since(18, Older::Refuse, SubOf<"VMAD", Payload<QuestScriptsLayout>>()), kFullName,
 			Sub<"DNAM", Bytes<12>>(),                        // flags, priority, 255, 0, the quest's type
 			Sub<"NEXT">(), Sub<"ANAM", Bytes<4>>(),          // the next alias' number
 			Sub<"ALST", Bytes<4>>(), Sub<"ALID", Rest>(), Sub<"FNAM", Bytes<4>>(), Sub<"ALFR", Link>(), Sub<"ALED">(),
@@ -369,7 +557,7 @@ namespace tesworld::plugin
 	T Decode(std::span<const std::uint8_t> a_data)
 	{
 		T value{};
-		if (!LayoutOf<T>::Type::Read(a_data, value)) throw RecordError("subrecord has an unexpected size: " + std::to_string(a_data.size()));
+		if (!LayoutOf<T>::Type::Read(a_data, value)) throw RecordError("subrecord doesn't have the layout described (" + std::to_string(a_data.size()) + " bytes)");
 		return value;
 	}
 
@@ -383,10 +571,16 @@ namespace tesworld::plugin
 	template CellGrid Decode<CellGrid>(std::span<const std::uint8_t>);
 	template Placement Decode<Placement>(std::span<const std::uint8_t>);
 	template EnableParent Decode<EnableParent>(std::span<const std::uint8_t>);
+	template LargeReferences Decode<LargeReferences>(std::span<const std::uint8_t>);
+	template RecordScripts Decode<RecordScripts>(std::span<const std::uint8_t>);
+	template QuestScripts Decode<QuestScripts>(std::span<const std::uint8_t>);
 	template std::vector<std::uint8_t> Encode<FileStats>(const FileStats&);
 	template std::vector<std::uint8_t> Encode<CellGrid>(const CellGrid&);
 	template std::vector<std::uint8_t> Encode<Placement>(const Placement&);
 	template std::vector<std::uint8_t> Encode<EnableParent>(const EnableParent&);
+	template std::vector<std::uint8_t> Encode<LargeReferences>(const LargeReferences&);
+	template std::vector<std::uint8_t> Encode<RecordScripts>(const RecordScripts&);
+	template std::vector<std::uint8_t> Encode<QuestScripts>(const QuestScripts&);
 
 	const SubrecordDescription* RecordDescription::Find(FourCC a_signature) const noexcept
 	{

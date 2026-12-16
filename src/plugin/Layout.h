@@ -40,6 +40,14 @@ namespace tesworld::plugin::layout
 		}
 	};
 
+	template <class T>
+	void Append(std::vector<std::uint8_t>& a_bytes, const T& a_value)
+	{
+		static_assert(std::is_arithmetic_v<T>);
+		const auto* first = reinterpret_cast<const std::uint8_t*>(&a_value);
+		a_bytes.insert(a_bytes.end(), first, first + sizeof(a_value));
+	}
+
 	// ---- Parts
 
 	// Bytes that hold no FormID. Says so: using it is a claim.
@@ -151,12 +159,8 @@ namespace tesworld::plugin::layout
 		}
 		static void Write(std::vector<std::uint8_t>& a_bytes, const T& a_value)
 		{
-			const auto append = [&](const auto& a_field) {
-				const auto* first = reinterpret_cast<const std::uint8_t*>(&a_field);
-				a_bytes.insert(a_bytes.end(), first, first + sizeof(a_field));
-			};
-			if constexpr (std::is_arithmetic_v<M>) append(a_value.*Member);
-			else if (a_value.*Member) append(*(a_value.*Member));
+			if constexpr (std::is_arithmetic_v<M>) Append(a_bytes, a_value.*Member);
+			else if (a_value.*Member) Append(a_bytes, *(a_value.*Member));
 		}
 	};
 
