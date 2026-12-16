@@ -551,11 +551,38 @@ namespace
 		// Whatever's cut off, the check says so and doesn't crash.
 		for (std::size_t size = 0; size < good.size(); ++size) assert(!CheckPlugin(std::span(good).first(size)).empty());
 	}
+
+	// A plugin whose master isn't loaded: its own records are there, what it changes of the master's isn't, and a link to
+	// the master's finds nothing.
+	void TestMissingMaster()
+	{
+		Folder folder("tesworld-plugin-missing-master-tests");
+		WriteOrder(folder);
+		PluginBuilder orphan;
+		Header(orphan, 0, { "Missing.esm", "Base.esm" });
+		orphan.BeginGroup({ .label = Sig("STAT") });
+		Record(orphan, Head(Sig("STAT"), 0x900), { { Sig("EDID"), Text("Theirs") } });
+		Record(orphan, Head(Sig("STAT"), 0x01000000 | kBase), { { Sig("EDID"), Text("Changed") } });
+		Record(orphan, Head(Sig("STAT"), 0x02000901), { { Sig("EDID"), Text("Own") }, { Sig("DNAM"), Data(1.0f, 0x00000900u) } });
+		orphan.EndGroup();
+		folder.Write("Orphan.esp", orphan);
+		const auto order = folder.Open({ "Base.esm", "Mod.esp", "Orphan.esp" });
+		assert(order.Versions(FormID{ kBase }).size() == 2 && order.Versions(FormID{ kBase }).back().plugin == 2);
+		assert(order.Versions(FormID{ 0x02000901 }).size() == 1);
+		const auto missing = order.ToLoadOrder(2, 0x900);
+		assert(!order.PluginOf(missing) && order.Versions(missing).empty() && !order.TypeOf(missing));
+		assert(order.ToLoadOrder(2, 0x01000000 | kBase) == FormID{ kBase });
+
+		OutputPlugin output(order, {});
+		output.Add(order.Copy(FormID{ 0x02000901 }));
+		assert(Says(Refused([&] { (void)output.Build(); }), "no loaded plugin"));
+	}
 }
 
 int main()
 {
 	TestWorldReferences();
+	TestMissingMaster();
 	TestRegions();
 	TestLargeReferences();
 	TestScripts();

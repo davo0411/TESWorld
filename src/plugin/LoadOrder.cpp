@@ -146,6 +146,15 @@ namespace tesworld::plugin
 
 	// ---- The load order
 
+	namespace
+	{
+		constexpr std::uint32_t kNotLoaded = UINT32_MAX;
+		// The last light plugin's slot, of 4096, for what a master that isn't loaded defines: a FormID there finds no record.
+		constexpr std::uint32_t kUnloadedSlot = 0xFEFFF000u;
+
+		bool IsOfUnloaded(FormID a_id) { return (a_id.value & 0xFFFFF000u) == kUnloadedSlot; }
+	}
+
 	struct LoadOrder::Plugin
 	{
 		struct World
@@ -157,7 +166,7 @@ namespace tesworld::plugin
 
 		platform::FileByteView view;
 		std::optional<PluginTree> tree;
-		std::vector<std::uint32_t> masters;   // in the load order
+		std::vector<std::uint32_t> masters;   // in the load order; kNotLoaded for one that isn't
 		std::vector<World> worlds;            // the nodes of each worldspace's children
 		std::vector<std::pair<FormID, std::uint32_t>> records;
 		bool localized{ false };
@@ -179,8 +188,7 @@ namespace tesworld::plugin
 			auto& plugin = *_plugins.emplace_back(std::make_unique<Plugin>());
 			for (const auto& master : entry.masters) {
 				const auto found = names.find(master);
-				if (found == names.end()) throw RecordError(entry.pluginName + " needs " + master + ", which isn't loaded");
-				plugin.masters.push_back(found->second);
+				plugin.masters.push_back(found == names.end() ? kNotLoaded : found->second);
 			}
 		}
 
@@ -205,7 +213,8 @@ namespace tesworld::plugin
 					if (group.type == GroupType::WorldChildren) plugin.worlds.push_back({ i, nodes[i].end, ToLoadOrder(index, group.label) });
 				} else {
 					const auto header = plugin.tree->Record(nodes[i]);
-					if ((header.flags & flag::Ignored) == 0) plugin.records.emplace_back(ToLoadOrder(index, header.formID), i);
+					const auto id = ToLoadOrder(index, header.formID);
+					if ((header.flags & flag::Ignored) == 0 && !IsOfUnloaded(id)) plugin.records.emplace_back(id, i);
 				}
 				++i;
 			}
@@ -268,6 +277,7 @@ namespace tesworld::plugin
 		// An index past the masters is the plugin itself.
 		const auto& masters = _plugins.at(a_plugin)->masters;
 		const auto index = a_raw >> 24;
+		if (index < masters.size() && masters[index] == kNotLoaded) return FormID{ kUnloadedSlot | (a_raw & 0xFFFu) };
 		const auto& owner = _entries[index < masters.size() ? masters[index] : a_plugin].fileID;
 		return FormID{ owner.BaseFormID() | (a_raw & owner.ObjectMask()) };
 	}

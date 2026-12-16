@@ -67,6 +67,7 @@ namespace tesworld::plugin
 	void SetLargeReferences(RecordCopy& a_world, std::vector<LargeReferences> a_cells);
 
 	// The plugins the game loads, open together. Dialogue isn't indexed, nor what's placed in cells: PluginWorld.h does that.
+	// A plugin's master may be missing: the plugin's versions of that master's records are left out.
 	class LoadOrder
 	{
 	public:
@@ -94,7 +95,8 @@ namespace tesworld::plugin
 		// One plugin's version: all of it, or only the subrecords of some types, when nothing else in it can matter.
 		[[nodiscard]] RecordCopy Copy(RecordVersion a_version, std::span<const FourCC> a_only = {}) const;
 
-		// A raw FormID of a plugin's in the load order's numbering. Throws RecordError for a master that isn't loaded.
+		// A raw FormID of a plugin's in the load order's numbering. One of a master that isn't loaded is in a slot no
+		// plugin has: it finds no record, and a plugin that names it can't be written.
 		[[nodiscard]] FormID ToLoadOrder(std::uint32_t a_plugin, std::uint32_t a_raw) const;
 
 	private:
