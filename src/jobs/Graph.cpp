@@ -1,4 +1,5 @@
 #include "tesworld/Jobs.h"
+#include "tesworld/Stop.h"
 
 #include "tesworld/Profiling.h"
 
@@ -264,12 +265,6 @@ namespace tesworld::jobs
 	{
 		auto& impl = *_impl;
 		if (impl.stopped) return {};
-		if (impl.options.cancelled && impl.options.cancelled()) {
-			impl.stopped = true;
-			impl.changed.notify_all();
-			impl.ioWork.notify_all();
-			return {};
-		}
 		Node* best = nullptr;
 		for (const auto& node : impl.nodes) {
 			if (!Claimable(*node, a_lane)) continue;
@@ -289,7 +284,11 @@ namespace tesworld::jobs
 		JobContext context(*this, *a_claim.node);
 		try {
 			TW_ZONE_DYNAMIC(a_claim.node->_name);
+			const StopScope scope(impl.options.stop);
 			oneapi::tbb::this_task_arena::isolate([&] { a_claim.work(context); });
+		} catch (const Stopped&) {
+			// An item the stop ended: the graph is stopped too, or soon is.
+			Cancel();
 		} catch (...) {
 			std::scoped_lock lock(impl.mutex);
 			if (!impl.error) impl.error = std::current_exception();
@@ -380,6 +379,7 @@ namespace tesworld::jobs
 			impl.running = true;
 			for (std::uint32_t i = 0; i < impl.options.ioThreads; ++i) impl.io.emplace_back([this] { IoThread(); });
 		}
+		const std::stop_callback stop(impl.options.stop, [this] { Cancel(); });
 		impl.arena->execute([&] {
 			std::unique_lock lock(impl.mutex);
 			Wake();
@@ -398,9 +398,8 @@ namespace tesworld::jobs
 					impl.stopped = true;
 					break;
 				}
-				// Woken by work, the end, or in a while to see whether the run was cancelled.
-				impl.changed.wait_for(lock, std::chrono::milliseconds(20));
-				if (!impl.stopped && impl.options.cancelled && impl.options.cancelled()) impl.stopped = true;
+				// Woken by work, the end or a stop.
+				impl.changed.wait(lock);
 			}
 			// The workers' drains end once they find nothing to claim.
 			impl.changed.wait(lock, [&] { return impl.drains == 0 && impl.active == 0; });
@@ -423,8 +422,7 @@ namespace tesworld::jobs
 
 	bool Graph::Cancelled() const
 	{
-		if (_impl->stopped) return true;
-		return _impl->options.cancelled && _impl->options.cancelled();
+		return _impl->stopped || _impl->options.stop.stop_requested();
 	}
 
 	double Graph::Progress() const

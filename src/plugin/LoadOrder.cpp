@@ -1,7 +1,7 @@
 #include "tesworld/Platform.h"
 #include "tesworld/PluginWriter.h"
+#include "tesworld/Stop.h"
 
-#include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
 #include <array>
@@ -155,7 +155,7 @@ namespace tesworld::plugin
 			}
 		}
 
-		oneapi::tbb::parallel_for(std::size_t{ 0 }, _entries.size(), [&](std::size_t a_index) {
+		tesworld::jobs::ParallelFor(std::size_t{ 0 }, _entries.size(), [&](std::size_t a_index) {
 			auto& plugin = *_plugins[a_index];
 			const auto index = static_cast<std::uint32_t>(a_index);
 			plugin.view = platform::MapFileBytes(_entries[a_index].path);

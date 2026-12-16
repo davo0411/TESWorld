@@ -2,6 +2,7 @@
 #undef NDEBUG
 
 #include "tesworld/Jobs.h"
+#include "tesworld/Stop.h"
 
 #include <algorithm>
 #include <atomic>
@@ -104,11 +105,11 @@ namespace
 
 	void CancellingStopsClaims()
 	{
-		std::atomic<bool> cancel{ false };
-		Graph graph(GraphOptions{ .cancelled = [&] { return cancel.load(); } });
+		std::stop_source stop;
+		Graph graph(GraphOptions{ .stop = stop.get_token() });
 		std::atomic<int> ran{ 0 };
 		auto& queue = graph.MakeQueue<int>("long", [&](int&, JobContext& a_context) {
-			if (++ran == 10) cancel = true;
+			if (++ran == 10) stop.request_stop();
 			Spin(std::chrono::microseconds(200));
 			assert(ran < 10 || a_context.Cancelled());
 		});
@@ -116,6 +117,35 @@ namespace
 		queue.Close();
 		graph.Run();
 		assert(ran < 200 && graph.Cancelled());
+	}
+
+	// A stop from another thread ends the loops items are running, in arenas of their own too; what's after them doesn't run.
+	void AStopEndsRunningLoops()
+	{
+		std::stop_source stop;
+		Graph graph(GraphOptions{ .stop = stop.get_token() });
+		std::atomic<int> ran{ 0 };
+		std::atomic<bool> after{ false };
+		graph.MakeJob("loops", [&](JobContext&) {
+			ParallelFor(0, 8, [&](int) {
+				ParallelFor(0, 1000000, [&](int) {
+					++ran;
+					Spin(std::chrono::microseconds(200));
+				});
+				after = true;
+			});
+			after = true;
+		});
+		std::jthread asks([&] {
+			while (ran < 100) std::this_thread::yield();
+			stop.request_stop();
+		});
+		graph.Run();
+		assert(graph.Cancelled() && !after && ran < 20000);
+		// Nothing left over: this thread's loops run as before.
+		ran = 0;
+		ParallelFor(0, 100, [&](int) { ++ran; });
+		assert(ran == 100);
 	}
 
 	void AnExceptionCancelsAndIsRethrown()
@@ -209,6 +239,7 @@ int main()
 	ACapIsHonoured();
 	PriorityShares();
 	CancellingStopsClaims();
+	AStopEndsRunningLoops();
 	AnExceptionCancelsAndIsRethrown();
 	IoAndHolds();
 	ANodeThatCanNeverCompleteIsNamed();

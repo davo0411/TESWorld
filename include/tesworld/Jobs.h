@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,8 +44,9 @@ namespace tesworld::jobs
 		// Cpu workers; 0 for TBB's default concurrency.
 		std::uint32_t threads{ 0 };
 		std::uint32_t ioThreads{ 4 };
-		// Polled as items are claimed: once true, no more are, and Run returns when those running are done.
-		std::function<bool()> cancelled;
+		// A stop requested of it cancels the graph and the loops its items run (Stop.h), from the thread that asks: no more
+		// items are claimed, and Run returns when those running have ended.
+		std::stop_token stop;
 		// The graph's fraction done and the node an item was last claimed from, every so often.
 		std::function<void(double, const std::string&)> progress;
 	};

@@ -1,5 +1,6 @@
 #include "tesworld/Atlas.h"
 #include "tesworld/Profiling.h"
+#include "tesworld/Stop.h"
 
 #include <array>
 #include <tuple>
@@ -8,7 +9,6 @@
 #include <limits>
 #include <memory>
 
-#include <oneapi/tbb/parallel_for.h>
 
 #include <xatlas.h>
 
@@ -110,7 +110,7 @@ namespace tesworld::atlas
 		std::optional<Atlas> PackPerMesh(std::span<const ChartMesh> a_meshes, const AtlasOptions& a_options, std::string* a_error)
 		{
 			std::vector<MeshAlone> alone(a_meshes.size());
-			oneapi::tbb::parallel_for(std::size_t{ 0 }, a_meshes.size(), [&](std::size_t m) { alone[m] = PackAlone(a_meshes[m], a_options); });
+			tesworld::jobs::ParallelFor(std::size_t{ 0 }, a_meshes.size(), [&](std::size_t m) { alone[m] = PackAlone(a_meshes[m], a_options); });
 			return PlaceAlone(a_meshes, std::move(alone), a_options, a_error);
 		}
 	}
@@ -158,7 +158,7 @@ namespace tesworld::atlas
 		}
 		if (!pack) return fail(error);
 		std::vector<MeshAlone> repacked(large.size());
-		oneapi::tbb::parallel_for(std::size_t{ 0 }, large.size(), [&](std::size_t i) { repacked[i] = PackAlone(a_meshes[large[i]], a_options, a_options.resolution); });
+		tesworld::jobs::ParallelFor(std::size_t{ 0 }, large.size(), [&](std::size_t i) { repacked[i] = PackAlone(a_meshes[large[i]], a_options, a_options.resolution); });
 		for (const auto& packed : repacked) {
 			if (!packed.error.empty()) return fail(packed.error);
 		}
@@ -184,7 +184,7 @@ namespace tesworld::atlas
 			}
 			return mesh;
 		};
-		oneapi::tbb::parallel_for(std::size_t{ 0 }, placed.size() + large.size(), [&](std::size_t i) {
+		tesworld::jobs::ParallelFor(std::size_t{ 0 }, placed.size() + large.size(), [&](std::size_t i) {
 			if (i < placed.size()) {
 				const auto& at = pack->placements[i];
 				result.meshes[placed[i]] = place(alone[placed[i]], { static_cast<float>(at.x), static_cast<float>(at.y) }, at.page);

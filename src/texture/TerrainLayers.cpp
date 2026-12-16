@@ -1,11 +1,11 @@
 #include "tesworld/TerrainMaterial.h"
 
 #include "tesworld/Profiling.h"
+#include "tesworld/Stop.h"
 
 #include <map>
 #include <mutex>
 
-#include <oneapi/tbb/parallel_for_each.h>
 
 namespace tesworld::texture
 {
@@ -111,7 +111,7 @@ namespace tesworld::texture
 		std::vector<std::pair<const std::string, Wanted>*> work;
 		work.reserve(textures.size());
 		for (auto& entry : textures) work.push_back(&entry);
-		oneapi::tbb::parallel_for_each(work.begin(), work.end(), [&](std::pair<const std::string, Wanted>* a_entry) {
+		tesworld::jobs::ParallelForEach(work.begin(), work.end(), [&](std::pair<const std::string, Wanted>* a_entry) {
 			TW_ZONE_TEXT("terrain layer texture", "{}", a_entry->first);
 			auto& wanted = a_entry->second;
 			if (a_options.cache) {

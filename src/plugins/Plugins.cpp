@@ -23,9 +23,9 @@
 
 #include <oneapi/tbb/blocked_range.h>
 #include "tesworld/Profiling.h"
+#include "tesworld/Stop.h"
 
 #include <oneapi/tbb/enumerable_thread_specific.h>
-#include <oneapi/tbb/parallel_for.h>
 #include <zlib.h>
 
 namespace tesworld
@@ -2377,7 +2377,7 @@ namespace tesworld
 		if (units.size() > 1) {
 			TW_ZONE("plugin parse parts");
 			std::vector<StaticPluginShard> parts(units.size());
-			oneapi::tbb::parallel_for(std::size_t{ 0 }, units.size(), std::size_t{ 1 }, [&](std::size_t i) {
+			tesworld::jobs::ParallelFor(std::size_t{ 0 }, units.size(), std::size_t{ 1 }, [&](std::size_t i) {
 				TW_ZONE("plugin parse part");
 				parts[i].entry = shard.entry;
 				ParserContext partContext{
@@ -2403,7 +2403,7 @@ namespace tesworld
 
 	std::vector<LoadOrderEntry> PrepareLoadOrder(std::vector<LoadOrderEntry> a_entries, HeaderCache* a_headerCache)
 	{
-		oneapi::tbb::parallel_for(
+		tesworld::jobs::ParallelFor(
 			oneapi::tbb::blocked_range<std::size_t>(0, a_entries.size()),
 			[&](const oneapi::tbb::blocked_range<std::size_t>& range) {
 				PluginParser parser{ a_headerCache };
@@ -2582,7 +2582,7 @@ namespace tesworld
 			index.cells.reserve(90000);
 
 			oneapi::tbb::enumerable_thread_specific<LocalIndexRecords> localRecords;
-			oneapi::tbb::parallel_for(
+			tesworld::jobs::ParallelFor(
 				oneapi::tbb::blocked_range<std::size_t>(0, a_winningRecords.size(), 4096),
 				[&](const oneapi::tbb::blocked_range<std::size_t>& range) {
 					auto& local = localRecords.local();
@@ -2656,7 +2656,7 @@ namespace tesworld
 			}
 
 			oneapi::tbb::enumerable_thread_specific<LocalPlacementBuckets> localBuckets;
-			oneapi::tbb::parallel_for(
+			tesworld::jobs::ParallelFor(
 				oneapi::tbb::blocked_range<std::size_t>(0, placementRecords.size(), 4096),
 				[&](const oneapi::tbb::blocked_range<std::size_t>& range) {
 					auto& local = localBuckets.local();
@@ -3142,7 +3142,7 @@ namespace tesworld
 		{
 			TW_ZONE("terrain quadrant layers");
 			std::vector<FinalizedTerrainQuadrantLayers> built(lands.size() * LandInfo::QuadrantCount);
-			oneapi::tbb::parallel_for(std::size_t{ 0 }, lands.size(), [&](std::size_t i) {
+			tesworld::jobs::ParallelFor(std::size_t{ 0 }, lands.size(), [&](std::size_t i) {
 				if (!lands[i].cellX || !lands[i].cellY) return;
 				TW_ZONE("LAND's quadrant layers");
 				for (std::uint8_t quadrant = 0; quadrant < LandInfo::QuadrantCount; ++quadrant) {
@@ -3238,7 +3238,7 @@ namespace tesworld
 			std::uint32_t supportLayers{ 0 };
 		};
 		std::vector<RegionBuild> regionBuilds(lands.size() * LandInfo::QuadrantCount);
-		oneapi::tbb::parallel_for(std::size_t{ 0 }, regionBuilds.size(), [&](std::size_t index) {
+		tesworld::jobs::ParallelFor(std::size_t{ 0 }, regionBuilds.size(), [&](std::size_t index) {
 			const auto& land = lands[index / LandInfo::QuadrantCount];
 			const auto quadrant = static_cast<std::uint8_t>(index % LandInfo::QuadrantCount);
 			if (!land.cellX || !land.cellY) return;
@@ -3696,7 +3696,7 @@ namespace tesworld
 			}
 
 			oneapi::tbb::enumerable_thread_specific<LocalStaticPlacementBuckets> localBuckets;
-			oneapi::tbb::parallel_for(
+			tesworld::jobs::ParallelFor(
 				oneapi::tbb::blocked_range<std::size_t>(0, winningPlacements.size(), 4096),
 				[&](const oneapi::tbb::blocked_range<std::size_t>& range) {
 					auto& local = localBuckets.local();

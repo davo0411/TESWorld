@@ -1,11 +1,11 @@
 #include "tesworld/TerrainBake.h"
 
 #include "tesworld/Profiling.h"
+#include "tesworld/Stop.h"
 
 #include <cmath>
 #include <format>
 
-#include <oneapi/tbb/parallel_for.h>
 
 namespace tesworld::texture
 {
@@ -110,7 +110,7 @@ namespace tesworld::texture
 			const auto& image = a_colour ? *a_colour : *a_normals;
 			TW_ZONE_TEXT("BakeTerrainImages", "{}{}{} {}x{}", a_colour ? "diffuse" : "", a_colour && a_normals ? "+" : "", a_normals ? "normal" : "", image.width, image.height);
 			const float texel = a_extent / static_cast<float>(image.width);
-			oneapi::tbb::parallel_for(std::uint32_t{ 0 }, image.height, [&](std::uint32_t py) {
+			tesworld::jobs::ParallelFor(std::uint32_t{ 0 }, image.height, [&](std::uint32_t py) {
 				TW_ZONE("bake row");
 				for (std::uint32_t px = 0; px < image.width; ++px) {
 					const auto position = positionOf(px, py, texel);
