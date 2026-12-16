@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <iterator>
 
-// The records Skyrim SE's LOD plugins copy or write: worldspaces, cells, and every kind of base object that can have
-// distant LOD. Subrecord lists and sizes come from surveying real plugins, with the game's own loaders to settle doubts
+// The records Skyrim SE's LOD plugins copy or write: worldspaces, cells, what's placed in them, every kind of base object
+// that can have distant LOD, and the quests that run dynamic LOD. Subrecord lists and sizes come from surveying real plugins, with the game's own loaders to settle doubts
 // (addresses are SkyrimSE 1.6.1170's); the links are held to another reader's over a whole load order
 // (tesworld-plugindump --links).
 namespace tesworld::plugin
@@ -17,19 +17,53 @@ namespace tesworld::plugin
 		using FileStatsLayout = Payload<Field<&FileStats::version>, Field<&FileStats::records>, Field<&FileStats::nextObjectID>>;
 		using CellGridLayout = Payload<Field<&CellGrid::x>, Field<&CellGrid::y>, Field<&CellGrid::hideLand>>;
 
+		using PlacementLayout = Payload<Field<&Placement::x>, Field<&Placement::y>, Field<&Placement::z>,
+			Field<&Placement::angleX>, Field<&Placement::angleY>, Field<&Placement::angleZ>>;
+		using EnableParentLayout = Payload<LinkField<&EnableParent::reference>, Field<&EnableParent::flags>>;
+
 		template <class T>
 		struct LayoutOf;
 		template <>
 		struct LayoutOf<FileStats> { using Type = FileStatsLayout; };
 		template <>
 		struct LayoutOf<CellGrid> { using Type = CellGridLayout; };
+		template <>
+		struct LayoutOf<Placement> { using Type = PlacementLayout; };
+		template <>
+		struct LayoutOf<EnableParent> { using Type = EnableParentLayout; };
 
 		// ---- Payloads that branch
 
-		// VMAD: the scripts attached to a record and their properties. Only the form without the fragments that quests,
-		// topics, packages, perks and scenes append: those would be bytes left over, so refused.
+		// VMAD: the scripts attached to a record and their properties. Only the form without the fragments that topics,
+		// packages, perks and scenes append: those would be bytes left over, so refused. A quest's is QuestScripts.
 		struct Scripts
 		{
+			static bool Entry(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t a_version, std::int16_t a_format)
+			{
+				const std::size_t status = a_version >= 4 ? 1 : 0;
+				std::uint16_t properties{};
+				if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Skip(status) || !a_cursor.Read(properties)) return false;
+				for (std::uint16_t p = 0; p < properties; ++p) {
+					std::uint8_t type{};
+					if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Read(type) || !a_cursor.Skip(status)) return false;
+					if (!Value(a_cursor, a_visitor, a_format, type)) return false;
+				}
+				return true;
+			}
+
+			// The versions, how many scripts, and the scripts.
+			static bool List(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t& a_format)
+			{
+				std::int16_t version{};
+				std::uint16_t scripts{};
+				if (!a_cursor.Read(version) || !a_cursor.Read(a_format) || !a_cursor.Read(scripts)) return false;
+				if (version < 2 || version > 5 || a_format < 1 || a_format > 2) return false;
+				for (std::uint16_t s = 0; s < scripts; ++s) {
+					if (!Entry(a_cursor, a_visitor, version, a_format)) return false;
+				}
+				return true;
+			}
+
 			static bool Object(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t a_format)
 			{
 				// A FormID and an alias: the FormID last since format 2.
@@ -59,22 +93,52 @@ namespace tesworld::plugin
 
 			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
 			{
-				std::int16_t version{};
 				std::int16_t format{};
-				std::uint16_t scripts{};
-				if (!a_cursor.Read(version) || !a_cursor.Read(format) || !a_cursor.Read(scripts)) return false;
-				if (version < 2 || version > 5 || format < 1 || format > 2) return false;
-				const std::size_t status = version >= 4 ? 1 : 0;
-				for (std::uint16_t s = 0; s < scripts; ++s) {
-					std::uint16_t properties{};
-					if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Skip(status) || !a_cursor.Read(properties)) return false;
-					for (std::uint16_t p = 0; p < properties; ++p) {
-						std::uint8_t type{};
-						if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Read(type) || !a_cursor.Skip(status)) return false;
-						if (!Value(a_cursor, a_visitor, format, type)) return false;
-					}
+				return List(a_cursor, a_visitor, format);
+			}
+		};
+
+		// A quest's VMAD: its scripts, then a version, how many stages run a fragment, the fragments' script, each
+		// fragment (stage, index, its script and function), and the scripts of its aliases, each led by the alias.
+		struct QuestScripts
+		{
+			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
+			{
+				std::int16_t format{};
+				if (!Scripts::List(a_cursor, a_visitor, format)) return false;
+				if (a_cursor.Left() == 0) return true;
+				std::int8_t version{};
+				std::uint16_t fragments{};
+				if (!a_cursor.Read(version) || version != 2 || !a_cursor.Read(fragments) || !Sized<std::uint16_t>::Walk(a_cursor, a_visitor)) return false;
+				for (std::uint16_t f = 0; f < fragments; ++f) {
+					if (!WalkAll<Bytes<9>, Sized<std::uint16_t>, Sized<std::uint16_t>>(a_cursor, a_visitor)) return false;
+				}
+				std::uint16_t aliases{};
+				if (!a_cursor.Read(aliases)) return false;
+				for (std::uint16_t a = 0; a < aliases; ++a) {
+					if (!Scripts::Object(a_cursor, a_visitor, format) || !Scripts::List(a_cursor, a_visitor, format)) return false;
 				}
 				return true;
+			}
+		};
+
+		// XLKR: a keyword and the reference linked to by it; version 25 and before, only the reference.
+		struct LinkedReference
+		{
+			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
+			{
+				return a_cursor.Left() == 4 ? Link::Walk(a_cursor, a_visitor) : WalkAll<Link, Link>(a_cursor, a_visitor);
+			}
+		};
+
+		// A patrol point's PDTO: what's said there, a topic (type 0) or a topic's subtype as four letters (1).
+		struct PatrolTopic
+		{
+			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
+			{
+				std::uint32_t type{};
+				if (!a_cursor.Read(type) || type > 1) return false;
+				return type == 0 ? Link::Walk(a_cursor, a_visitor) : a_cursor.Skip(4);
 			}
 		};
 
@@ -219,6 +283,63 @@ namespace tesworld::plugin
 			Sub<"OFST", Rest>(),                              // where the cells are in its own file: worthless in another
 		};
 
+		// What's placed in a cell. From a survey of 1.1 million references in 171 plugins, versions 17 to 44
+		// (tesworld-plugindump --survey): in each place called a link here, every value but 0 is the FormID of a record,
+		// nearly always of one type; in the others they're numbers, or name records of every type by chance. The
+		// order of the subrecords differs from plugin to plugin, so this one is only the commonest.
+		constexpr auto kBase = Sub<"NAME", Link>();
+		constexpr auto kOwner = Sub<"XOWN", Link>();
+		constexpr auto kEnableParent = SubOf<"XESP", EnableParentLayout>();
+		constexpr auto kPersistentLocation = Sub<"XLRL", Link>();
+		constexpr auto kScale = Sub<"XSCL", Bytes<4>>();
+		constexpr auto kPlacement = SubOf<"DATA", PlacementLayout>();
+
+		constexpr SubrecordDescription kREFR[]{
+			kEditorID, kScripts, kBase,
+			Sub<"XMBO", Bytes<12>>(),                        // half a multibound's size
+			Sub<"XPRM", Bytes<32>>(),                        // a primitive: size, color, opacity, shape
+			Sub<"XTRI", Bytes<4>>(),                         // its collision layer, a number (all below 0x800)
+			Sub<"XOCP", Bytes<36>>(), Sub<"XPOD", Link, Link>(), Sub<"XPTL", Bytes<36>>(),   // occlusion planes, portals and their rooms
+			Sub<"XRMR", Bytes<4>>(), Sub<"LNAM", Link>(),    // a room: how many it links to and flags; its lighting template
+			Sub<"XPRD", Bytes<4>>(), Sub<"XPPA">(),          // a patrol point: how long to idle; the marker before its script
+			Sub<"INAM", Link>(),                             // a room's image space, or a patrol point's idle (always 0)
+			Sub<"SCHR", Bytes<20>>(), Sub<"SCTX", Rest>(),   // what's left of an embedded script; all 64 alike, without a FormID
+			SubOf<"PDTO", Payload<PatrolTopic>>(),
+			Sub<"XLRM", Link>(), Sub<"XMBP">(), Sub<"XRGD", Each<Bytes<28>>>(), Sub<"XRGB", Bytes<12>>(),
+			Sub<"XMRK">(), Sub<"FNAM", Bytes<1>>(), kFullName, Sub<"TNAM", Bytes<2>>(),      // a map marker
+			Sub<"XRDS", Bytes<4>>(), Sub<"XLIG", Bytes<16>, Tail<Bytes<4>>>(), Sub<"XEMI", Link>(),
+			Sub<"XWCN", Bytes<4>>(), Sub<"XWCU", Each<Bytes<16>>>(), Sub<"XCVL", Bytes<12>>(), Sub<"XCZC", Link>(), Sub<"XCZA", Zeros<4>>(),
+			Sub<"XPWR", Link>(), Sub<"XLTW", Link>(), Sub<"XMBR", Link>(), Sub<"XSPC", Link>(), Sub<"XATR", Link>(),
+			Sub<"XTEL", Link, Bytes<28>>(), Sub<"XTNM", Link>(), Sub<"XNDP", Link, Bytes<4>>(),   // a door's other side; its navmesh triangle
+			Sub<"XLOC", Bytes<4>, Link, Bytes<12>>(),        // a lock: level, key, flags
+			Sub<"XLIB", Link>(), kOwner, Sub<"XRNK", Bytes<4>>(), Sub<"XCNT", Bytes<4>>(), Sub<"XEZN", Link>(),
+			Sub<"XLCM", Bytes<4>>(), Sub<"XACT", Bytes<4>>(), Sub<"XALP", Bytes<2>>(), Sub<"XFVC", Bytes<4>>(), Sub<"XHTW", Bytes<4>>(),
+			Sub<"XAPD", Bytes<1>>(), Sub<"XAPR", Link, Bytes<4>>(), Sub<"XLRT", Link>(), SubOf<"XLKR", Payload<LinkedReference>>(),
+			Sub<"XLCN", Link>(), Sub<"XIS2">(), kEnableParent, kPersistentLocation, kScale, Sub<"ONAM">(), kPlacement,
+		};
+
+		// An actor: 16,940 of them, with nothing a reference doesn't have but the horse.
+		constexpr SubrecordDescription kACHR[]{
+			kEditorID, kScripts, kBase, Sub<"XRGD", Each<Bytes<28>>>(), Sub<"XRGB", Bytes<12>>(),
+			Sub<"XPRD", Bytes<4>>(), Sub<"XPPA">(), Sub<"INAM", Link>(), SubOf<"PDTO", Payload<PatrolTopic>>(),
+			Sub<"XLCM", Bytes<4>>(), kOwner, Sub<"XEZN", Link>(), Sub<"XAPD", Bytes<1>>(), Sub<"XAPR", Link, Bytes<4>>(), Sub<"XHOR", Link>(),
+			Sub<"XLRT", Link>(), SubOf<"XLKR", Payload<LinkedReference>>(), Sub<"XLCN", Link>(), Sub<"XIS2">(),
+			kEnableParent, kPersistentLocation, kScale, kPlacement,
+		};
+
+		// A placed hazard (586) and a placed projectile (44), with what they've been seen to have.
+		constexpr SubrecordDescription kPHZD[]{ kScripts, kBase, kEnableParent, kPersistentLocation, kScale, kPlacement };
+		constexpr SubrecordDescription kPGRE[]{ kBase, kOwner, kEnableParent, kScale, kPlacement };
+
+		// A quest with nothing but scripts and aliases that are a given reference, as DynDOLOD's two are. Conditions,
+		// stages, objectives and the other ways to fill an alias aren't described.
+		constexpr SubrecordDescription kQUST[]{
+			kEditorID, Since(18, Older::Refuse, SubOf<"VMAD", Payload<QuestScripts>>()), kFullName,
+			Sub<"DNAM", Bytes<12>>(),                        // flags, priority, 255, 0, the quest's type
+			Sub<"NEXT">(), Sub<"ANAM", Bytes<4>>(),          // the next alias' number
+			Sub<"ALST", Bytes<4>>(), Sub<"ALID", Rest>(), Sub<"FNAM", Bytes<4>>(), Sub<"ALFR", Link>(), Sub<"ALED">(),
+		};
+
 		constexpr RecordDescription kRecords[]{
 			{ MakeFourCC('T', 'E', 'S', '4'), kTES4 },
 			{ MakeFourCC('K', 'Y', 'W', 'D'), kKYWD },
@@ -235,6 +356,12 @@ namespace tesworld::plugin
 			{ MakeFourCC('F', 'U', 'R', 'N'), kFURN },
 			{ MakeFourCC('C', 'E', 'L', 'L'), kCELL },
 			{ MakeFourCC('W', 'R', 'L', 'D'), kWRLD },
+			{ MakeFourCC('Q', 'U', 'S', 'T'), kQUST },
+			// These have no group of their own. Nor is it known what else changed with their layouts over the versions.
+			{ MakeFourCC('R', 'E', 'F', 'R'), kREFR, false },
+			{ MakeFourCC('A', 'C', 'H', 'R'), kACHR, false },
+			{ MakeFourCC('P', 'H', 'Z', 'D'), kPHZD, false },
+			{ MakeFourCC('P', 'G', 'R', 'E'), kPGRE, false },
 		};
 	}
 
@@ -254,8 +381,12 @@ namespace tesworld::plugin
 
 	template FileStats Decode<FileStats>(std::span<const std::uint8_t>);
 	template CellGrid Decode<CellGrid>(std::span<const std::uint8_t>);
+	template Placement Decode<Placement>(std::span<const std::uint8_t>);
+	template EnableParent Decode<EnableParent>(std::span<const std::uint8_t>);
 	template std::vector<std::uint8_t> Encode<FileStats>(const FileStats&);
 	template std::vector<std::uint8_t> Encode<CellGrid>(const CellGrid&);
+	template std::vector<std::uint8_t> Encode<Placement>(const Placement&);
+	template std::vector<std::uint8_t> Encode<EnableParent>(const EnableParent&);
 
 	const SubrecordDescription* RecordDescription::Find(FourCC a_signature) const noexcept
 	{

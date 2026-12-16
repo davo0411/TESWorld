@@ -86,7 +86,7 @@ namespace
 			assert(Describe(record.signature) == &record);
 			for (const auto& subrecord : record.subrecords) assert(record.Find(subrecord.signature) == &subrecord && "described twice");
 		}
-		assert(!Describe(Sig("QUST")));
+		assert(!Describe(Sig("WEAP")));
 		assert(Says(Refused([] { (void)Links(Sig("STAT"), Sig("FULL"), {}); }), "no description of STAT's FULL"));
 
 		assert((Links(Sig("STAT"), Sig("DNAM"), Data(90.0f, 0x01000801u)) == Ids{ 0x01000801 }));
@@ -126,12 +126,70 @@ namespace
 		assert((Links(Sig("ACTI"), Sig("VMAD"), Data(std::int16_t{ 2 }, std::int16_t{ 1 }, std::uint16_t{ 1 }, std::uint16_t{ 0 }, std::uint16_t{ 1 },
 			std::uint16_t{ 0 }, std::uint8_t{ 1 }, 7u, 0xFFFFu)) == Ids{ 7 }));
 
+		// A quest's: its scripts, the fragments of its stages, and its aliases' scripts.
+		const auto none = Data(std::int16_t{ 5 }, std::int16_t{ 2 }, std::uint16_t{ 0 });
+		assert((Links(Sig("QUST"), Sig("VMAD"), none) == Ids{}));
+		auto quest = none;
+		for (const auto& bytes : { Data(std::int8_t{ 2 }, std::uint16_t{ 1 }, std::uint16_t{ 1 }, "f"),
+				 Data(std::uint16_t{ 10 }, std::int16_t{ 0 }, 0u, std::uint8_t{ 1 }, std::uint16_t{ 1 }, "f", std::uint16_t{ 2 }, "go"),
+				 Data(std::uint16_t{ 1 }, std::uint16_t{ 0 }, std::int16_t{ 0 }, 7u), none }) {
+			quest.insert(quest.end(), bytes.begin(), bytes.end());
+		}
+		assert((Links(Sig("QUST"), Sig("VMAD"), quest) == Ids{ 7 }));
+		Refused([&] { (void)Links(Sig("ACTI"), Sig("VMAD"), quest); });
+		quest.pop_back();
+		Refused([&] { (void)Links(Sig("QUST"), Sig("VMAD"), quest); });
+
 		assert((Decode<CellGrid>(Data(-3, 4)) == CellGrid{ -3, 4, {} }));
 		assert((Encode(CellGrid{ -3, 4, {} }) == Data(-3, 4)));
 		assert((Decode<CellGrid>(Data(-3, 4, 1u)) == CellGrid{ -3, 4, 1 }));
 		assert((Encode(CellGrid{ -3, 4, 1 }) == Data(-3, 4, 1u)));
 		Refused([] { (void)Decode<CellGrid>(Data(-3)); });
 		assert((Encode(FileStats{ 1.7f, 2, 0x801 }) == Data(1.7f, 2u, 0x801u)));
+	}
+
+	void TestPlacedDescriptions()
+	{
+		constexpr auto REFR = Sig("REFR");
+		assert((Links(REFR, Sig("NAME"), Data(5u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XESP"), Data(5u, 1u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XTEL"), Data(5u, Placement{}, 1u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XLOC"), Data(50u, 5u, 1u, 0u, 0u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XPOD"), Data(5u, 6u)) == Ids{ 5, 6 }));
+		assert((Links(REFR, Sig("XNDP"), Data(5u, 9u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XAPR"), Data(5u, 1.0f)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("XLKR"), Data(5u, 6u)) == Ids{ 5, 6 }) && "a keyword and a reference");
+		assert((Links(REFR, Sig("XLKR"), Data(6u)) == Ids{ 6 }) && "an old one, without a keyword");
+		Refused([] { (void)Links(REFR, Sig("XLKR"), Data(5u, 6u, 7u)); });
+		// What's said at a patrol point: a topic, or a subtype's letters.
+		assert((Links(REFR, Sig("PDTO"), Data(0u, 5u)) == Ids{ 5 }));
+		assert((Links(REFR, Sig("PDTO"), Data(1u, "HELO")) == Ids{}));
+		Refused([] { (void)Links(REFR, Sig("PDTO"), Data(2u, 5u)); });
+		assert((Links(REFR, Sig("XLIG"), Bytes(16)) == Ids{}) && (Links(REFR, Sig("XLIG"), Bytes(20)) == Ids{}));
+		Refused([] { (void)Links(REFR, Sig("XLIG"), Bytes(18)); });
+		Refused([] { (void)Links(REFR, Sig("XRGD"), Bytes(29)); });
+		Refused([] { (void)Links(REFR, Sig("XMRK"), Bytes(1)); });
+		// Only ever seen as 0, so anything else isn't understood.
+		assert((Links(REFR, Sig("XCZA"), Data(0u)) == Ids{}));
+		Refused([] { (void)Links(REFR, Sig("XCZA"), Data(5u)); });
+		assert(Says(Refused([] { (void)Links(REFR, Sig("XCHG"), Data(1.0f)); }), "no description of REFR's XCHG"));
+		assert((Links(Sig("ACHR"), Sig("XHOR"), Data(5u)) == Ids{ 5 }));
+
+		const Placement at{ 1, -2, 3, 0.5f, 0, -0.5f };
+		assert(Decode<Placement>(Encode(at)) == at && Encode(at) == Data(1.0f, -2.0f, 3.0f, 0.5f, 0.0f, -0.5f));
+		Refused([] { (void)Decode<Placement>(Bytes(20)); });
+		assert((Decode<EnableParent>(Data(0x14u, 1u)) == EnableParent{ 0x14, EnableParent::kOpposite }));
+
+		// A subrecord added goes where most plugins have it; what an old one's form version means isn't known.
+		RecordCopy reference{ .header = { .signature = REFR, .formVersion = 40 } };
+		reference.fields = { { Sig("NAME"), Data(5u) }, { Sig("DATA"), Encode(at) } };
+		reference.Set(Sig("XSCL"), Data(2.0f));
+		reference.Set(Sig("XESP"), Encode(EnableParent{ 0x14, 1 }));
+		reference.Set(Sig("EDID"), Text("Here"));
+		std::string order;
+		for (const auto& field : reference.fields) order += FourCCString(field.signature) + " ";
+		assert(order == "EDID NAME XESP XSCL DATA ");
+		assert(Says(Refused([&] { reference.RaiseFormVersion(); }), "isn't known"));
 	}
 
 	void TestCopyChanges()
@@ -417,7 +475,7 @@ namespace
 		assert(Says(refuse(false, stat(0x40000800, 0)), "no loaded plugin"));
 		assert(Says(refuse(false, stat(OwnFormID(0x800).value, 0x40000800)), "no loaded plugin"));
 		assert(Says(refuse(false, stat(OwnFormID(0x800).value, OwnFormID(0x801).value)), "doesn't have"));
-		assert(Says(refuse(false, RecordCopy{ .header = { .signature = Sig("QUST"), .formID = OwnFormID(0x800).value } }), "no description"));
+		assert(Says(refuse(false, RecordCopy{ .header = { .signature = Sig("WEAP"), .formID = OwnFormID(0x800).value } }), "no description"));
 		assert(Says(refuse(false, CellAt(0x800, 0, 0)), "AddCell"));
 		assert(Says(Refused([&] {
 			OutputPlugin output(order);
@@ -465,6 +523,7 @@ namespace
 int main()
 {
 	TestDescriptions();
+	TestPlacedDescriptions();
 	TestCopyChanges();
 	TestLoadOrder();
 	TestOutput();

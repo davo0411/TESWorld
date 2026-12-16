@@ -100,6 +100,7 @@ namespace tesworld::plugin
 		if (header.formVersion >= a_version) return;
 		const auto* description = Describe(header.signature);
 		if (!description) throw RecordError("no description of " + FourCCString(header.signature));
+		if (!description->raisable) throw RecordError("what changed in " + FourCCString(header.signature) + " since form version " + std::to_string(header.formVersion) + " isn't known");
 		std::vector<FourCC> dropped;
 		for (const auto& field : fields) {
 			const auto* subrecord = description->Find(field.signature);

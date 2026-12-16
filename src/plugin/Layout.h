@@ -49,6 +49,17 @@ namespace tesworld::plugin::layout
 		static bool Walk(Cursor& a_cursor, const SubrecordVisitor&) { return a_cursor.Skip(Size); }
 	};
 
+	// Bytes that have only ever been seen as 0, so nobody knows what they'd hold: anything else is refused.
+	template <std::size_t Size>
+	struct Zeros
+	{
+		static bool Walk(Cursor& a_cursor, const SubrecordVisitor&)
+		{
+			const auto at = a_cursor.at;
+			return a_cursor.Skip(Size) && std::ranges::all_of(a_cursor.data.subspan(at, Size), [](std::uint8_t a_byte) { return a_byte == 0; });
+		}
+	};
+
 	// Any number of such bytes, to the end: text, hashes, arrays of numbers.
 	struct Rest
 	{
@@ -147,6 +158,13 @@ namespace tesworld::plugin::layout
 			if constexpr (std::is_arithmetic_v<M>) append(a_value.*Member);
 			else if (a_value.*Member) append(*(a_value.*Member));
 		}
+	};
+
+	// A field that's a FormID.
+	template <auto Member>
+	struct LinkField : Field<Member>
+	{
+		static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor) { return Link::Walk(a_cursor, a_visitor); }
 	};
 
 	// ---- Payloads

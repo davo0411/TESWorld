@@ -45,6 +45,30 @@ namespace tesworld::plugin
 		friend bool operator==(const CellGrid&, const CellGrid&) = default;
 	};
 
+	// A placed reference's DATA: where it is, in game units, and how it's turned, in radians.
+	struct Placement
+	{
+		float x{ 0 };
+		float y{ 0 };
+		float z{ 0 };
+		float angleX{ 0 };
+		float angleY{ 0 };
+		float angleZ{ 0 };
+
+		friend bool operator==(const Placement&, const Placement&) = default;
+	};
+
+	// A placed reference's XESP: it's enabled when another is, or when that one isn't.
+	struct EnableParent
+	{
+		static constexpr std::uint32_t kOpposite = 0x1;
+
+		std::uint32_t reference{ 0 };   // a FormID, numbered as the record it's in is
+		std::uint32_t flags{ 0 };       // the upper three bytes hold leftovers in many records
+
+		friend bool operator==(const EnableParent&, const EnableParent&) = default;
+	};
+
 	template <class T>
 	[[nodiscard]] T Decode(std::span<const std::uint8_t> a_data);   // throws RecordError
 	template <class T>
@@ -52,8 +76,12 @@ namespace tesworld::plugin
 
 	extern template FileStats Decode<FileStats>(std::span<const std::uint8_t>);
 	extern template CellGrid Decode<CellGrid>(std::span<const std::uint8_t>);
+	extern template Placement Decode<Placement>(std::span<const std::uint8_t>);
+	extern template EnableParent Decode<EnableParent>(std::span<const std::uint8_t>);
 	extern template std::vector<std::uint8_t> Encode<FileStats>(const FileStats&);
 	extern template std::vector<std::uint8_t> Encode<CellGrid>(const CellGrid&);
+	extern template std::vector<std::uint8_t> Encode<Placement>(const Placement&);
+	extern template std::vector<std::uint8_t> Encode<EnableParent>(const EnableParent&);
 
 	// ---- Records.
 
@@ -90,6 +118,8 @@ namespace tesworld::plugin
 		FourCC signature{ 0 };
 		// In writing order, which says where an added one goes. A record read keeps its own order.
 		std::span<const SubrecordDescription> subrecords;
+		// The subrecords' `since` is all that changed over the form versions, so an older record can be raised to today's.
+		bool raisable{ true };
 
 		[[nodiscard]] const SubrecordDescription* Find(FourCC a_signature) const noexcept;
 	};
