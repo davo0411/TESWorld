@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -60,7 +61,12 @@ namespace tesworld::plugin
 		void RaiseFormVersion(std::uint16_t a_version = kCurrentFormVersion);
 	};
 
-	// The plugins the game loads, open together. Placed references, dialogue and navigation meshes aren't indexed.
+	// A worldspace's large references, and those it's to have instead: one RNAM for each cell, by X and then Y. Throws
+	// RecordError for a cell given twice.
+	[[nodiscard]] std::vector<LargeReferences> GetLargeReferences(const RecordCopy& a_world);
+	void SetLargeReferences(RecordCopy& a_world, std::vector<LargeReferences> a_cells);
+
+	// The plugins the game loads, open together. Dialogue isn't indexed, nor what's placed in cells: PluginWorld.h does that.
 	class LoadOrder
 	{
 	public:
@@ -103,29 +109,54 @@ namespace tesworld::plugin
 
 	// ---- Writing
 
-	// A record of the output's own, in the numbering RecordCopy uses.
+	// Records that are new, in the numbering RecordCopy uses. A run may make two plugins, a master and a plugin over it;
+	// a record of either has the same FormID here whichever it's written or named in.
 	[[nodiscard]] constexpr FormID OwnFormID(std::uint32_t a_objectID) { return FormID{ 0xFF000000u | a_objectID }; }
+	// The generated master's. It takes the last place a full plugin can have, so a load order that fills it is refused.
+	[[nodiscard]] constexpr FormID MasterFormID(std::uint32_t a_objectID) { return FormID{ 0xFD000000u | a_objectID }; }
+
+	class OutputPlugin;
 
 	struct OutputOptions
 	{
 		bool light{ false };         // takes no full slot; its own records must be 0x800-0xFFF
 		std::string author;
 		std::string description;
+		float headerVersion{ 1.7f }; // HEDR's
+
+		// This is the run's master: flagged one, its own records are MasterFormID's, and its header lists the temporary
+		// references it overrides (ONAM), which the game needs of a master.
+		bool master{ false };
+		// The run's master under this plugin, with the file name it'll have. It must outlive this, and have every record
+		// this one names or overrides before this is built. It comes last among the masters.
+		const OutputPlugin* generatedMaster{ nullptr };
+		std::string generatedMasterName{};
 	};
 
 	// A plugin to be written, loading after everything in its load order.
 	class OutputPlugin
 	{
 	public:
-		// The load order must outlive it.
+		// The load order must outlive it. Throws RecordError for options that contradict each other.
 		explicit OutputPlugin(const LoadOrder& a_order, OutputOptions a_options = {});
 
-		// A record of a type with a top-level group of its own, so not a cell.
+		// A record of a type with a top-level group of its own, so neither a cell nor what's placed in one.
 		void Add(RecordCopy a_record);
 		// An exterior cell, in a worldspace that must be added too. Its XCLC places it, or its persistent flag.
 		void AddCell(RecordCopy a_cell, FormID a_world);
+		void AddInteriorCell(RecordCopy a_cell);
+		// A reference placed in a cell that must be added too. It goes into the persistent group if it's flagged
+		// persistent; a_persistentGroup puts one there that isn't, which the game then treats the same.
+		void AddPlaced(RecordCopy a_reference, FormID a_cell, bool a_persistentGroup = false);
+
+		// Lists a plugin of the load order as a master though no record needs it.
+		void RequireMaster(std::uint32_t a_plugin);
+		void RequireGeneratedMaster();
+		// The header's next object ID is at least this; it's always past the plugin's own records.
+		void RaiseNextObjectID(std::uint32_t a_objectID);
 
 		[[nodiscard]] bool Contains(FormID a_id) const noexcept { return _ids.contains(a_id.value); }
+		[[nodiscard]] const RecordCopy* Find(FormID a_id) const noexcept;   // as it was added; null when it wasn't
 		[[nodiscard]] std::size_t Size() const noexcept { return _ids.size(); }
 
 		// The file. The same records give the same bytes, whatever order they came in. Throws RecordError.
@@ -135,20 +166,35 @@ namespace tesworld::plugin
 		struct Cell
 		{
 			RecordCopy record;
-			std::optional<CellGrid> grid;   // none: the worldspace's persistent cell
+			std::optional<CellGrid> grid;   // none: the worldspace's persistent cell, or an interior
+		};
+		struct Children
+		{
+			std::map<std::uint32_t, RecordCopy> persistent;
+			std::map<std::uint32_t, RecordCopy> temporary;
+		};
+		struct Held
+		{
+			FourCC signature{ 0 };
+			std::uint32_t parent{ 0 };      // a cell's worldspace, a reference's cell
 		};
 
-		void Take(const RecordCopy& a_record);
+		void Take(const RecordCopy& a_record, std::uint32_t a_parent);
+		[[nodiscard]] std::uint32_t OwnSlot() const noexcept;
 
 		const LoadOrder& _order;
 		OutputOptions _options;
 		std::map<FourCC, std::map<std::uint32_t, RecordCopy>> _records;
-		std::map<std::uint32_t, std::map<std::uint32_t, Cell>> _cells;   // by world, then FormID
-		std::unordered_map<std::uint32_t, FourCC> _ids;
+		std::map<std::uint32_t, std::map<std::uint32_t, Cell>> _cells;   // by world (0: the interiors), then FormID
+		std::map<std::uint32_t, Children> _placed;                       // by cell, then FormID
+		std::unordered_map<std::uint32_t, Held> _ids;
+		std::set<std::uint32_t> _requiredMasters;
+		bool _generatedMasterRequired{ false };
+		std::uint32_t _nextObjectID{ 0x800 };
 	};
 
 	// What's wrong with a plugin this library could have written: structure, counts, groups, cells in the wrong block,
-	// FormIDs of no master, records twice. Empty when nothing is. Only the described types' contents are looked into.
+	// references outside their cell's groups, FormIDs of no master, a master's ONAM, records twice. Empty when nothing is. Only the described types' contents are looked into.
 	[[nodiscard]] std::vector<std::string> CheckPlugin(std::span<const std::uint8_t> a_bytes);
 
 	// Checks the bytes, writes them beside the target, reads them back and puts them in its place, so the target is

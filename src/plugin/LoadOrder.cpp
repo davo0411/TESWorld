@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 
 namespace tesworld::plugin
 {
 	namespace
 	{
 		constexpr auto CELL = MakeFourCC('C', 'E', 'L', 'L');
+		constexpr auto RNAM = MakeFourCC('R', 'N', 'A', 'M');
 		constexpr auto WRLD = MakeFourCC('W', 'R', 'L', 'D');
 
 		[[nodiscard]] std::uint32_t Load32(std::span<const std::uint8_t> a_bytes, std::size_t a_offset)
@@ -114,6 +116,32 @@ namespace tesworld::plugin
 		}
 		for (const auto signature : dropped) Remove(signature);
 		header.formVersion = a_version;
+	}
+
+	std::vector<LargeReferences> GetLargeReferences(const RecordCopy& a_world)
+	{
+		std::vector<LargeReferences> cells;
+		for (const auto& field : a_world.fields) {
+			if (field.signature == RNAM) cells.push_back(Decode<LargeReferences>(field.data));
+		}
+		return cells;
+	}
+
+	void SetLargeReferences(RecordCopy& a_world, std::vector<LargeReferences> a_cells)
+	{
+		if (a_world.header.signature != WRLD) throw RecordError("large references belong to a worldspace, not a " + FourCCString(a_world.header.signature));
+		const auto place = [](const LargeReferences& a_cell) { return std::pair(a_cell.x, a_cell.y); };
+		std::ranges::sort(a_cells, {}, place);
+		if (const auto twice = std::ranges::adjacent_find(a_cells, {}, place); twice != a_cells.end()) {
+			throw RecordError("large references of cell " + std::to_string(twice->x) + ", " + std::to_string(twice->y) + " are given twice");
+		}
+		a_world.Remove(RNAM);
+		if (a_cells.empty()) return;
+		a_world.Set(RNAM, {});   // finds their place
+		const auto at = std::ranges::find(a_world.fields, RNAM, &RecordCopy::Field::signature);
+		std::vector<RecordCopy::Field> fields;
+		for (const auto& cell : a_cells) fields.push_back({ RNAM, Encode(cell) });
+		a_world.fields.insert(a_world.fields.erase(at), std::make_move_iterator(fields.begin()), std::make_move_iterator(fields.end()));
 	}
 
 	// ---- The load order
