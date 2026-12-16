@@ -39,7 +39,8 @@ Built with the library (`TESWORLD_BUILD_TOOLS`), for looking at game data and ge
 - `tesworld-extract <data> <out> <game path>...`: files as the game sees them (loose over BSA).
 - `tesworld-plugindump <plugin>`: its groups, records and subrecords. `--check <plugin or folder>...` reads each strictly and
   rebuilds it with every header made anew, which must give the same bytes. `--links` lists the FormIDs the described
-  records hold, to compare with another reader.
+  records hold, to compare with another reader. `--survey <type>` counts what a type's subrecords hold over many plugins and
+  which of their values are FormIDs: what a description is written from.
 - `tesworld-plugincopy <output> <data> <order file>`: the game's version of every described record of a load order (interiors
   left out) in one plugin, to compare with its sources in another reader.
 - `tesworld-nifdump <nif>...`: a NIF's scene graph, vertex formats, shaders, segments.
