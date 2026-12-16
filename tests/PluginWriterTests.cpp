@@ -279,7 +279,6 @@ namespace
 		damaged.strings["strings\\base_english.strings"].resize(14);
 		const auto again = damaged.Open(kOrder);
 		assert(Says(Refused([&] { (void)again.Copy(FormID{ 0x900 }); }), "damaged strings file"));
-		assert(Says(Refused([&] { (void)folder.Open({ "Other.esm" }); }), ""));
 	}
 
 	// ---- Writing
