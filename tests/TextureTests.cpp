@@ -133,6 +133,19 @@ namespace
 			assert(Near(texel.x, 1.0f, 0.05f) && Near(texel.z, 0.0f, 0.05f));
 		}
 
+		// The largest block-compressed texture the game loads, 16384 a side with its mips: 341 MiB.
+		{
+			auto large = *EncodeDds(chain, Format::BC7);
+			const auto put = [&](std::size_t a_at, std::uint32_t a_value) { std::memcpy(large.data() + a_at, &a_value, sizeof a_value); };
+			put(12, 16384), put(16, 16384), put(28, 15);
+			large.resize(148 + 357913968, 0);
+			const auto inspected = InspectDds(large, &error);
+			assert(inspected && inspected->width == 16384 && inspected->mipLevels == 15 && inspected->fullMipChain);
+			large.pop_back();
+			assert(!InspectDds(large, &error));
+			error.clear();
+		}
+
 		const auto dds = EncodeDds(chain, Format::RGBA8);
 		const auto small = DecodeDds(*dds, DecodeOptions{ .maxSize = 16, .flipGreen = true });
 		assert(small && small->Width() == 16 && small->levels.size() == 5);

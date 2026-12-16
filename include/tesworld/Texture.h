@@ -92,7 +92,9 @@ namespace tesworld::texture
 		std::string* a_error = nullptr);
 
 	// Read-only metadata and complete stored-payload validation, without synthesizing mips or converting pixels.
-	// Bounded to 2D textures and single cubemaps, 16384 per side and 256 MiB of stored image data.
+	// Bounded to 2D textures and single cubemaps, 16384 per side and kMaxInspectedDds of file: every
+	// block-compressed texture of that size, and an 8-bit RGBA one, with its mips.
+	inline constexpr std::uint64_t kMaxInspectedDds = 2048ull * 1024 * 1024;
 	struct DdsStructure
 	{
 		std::uint32_t width{}, height{}, mipLevels{}, format{}, arraySize{}, alphaMode{};

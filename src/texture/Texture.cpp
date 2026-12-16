@@ -121,7 +121,7 @@ namespace tesworld::texture
 			if (a_error) *a_error = message;
 			return std::nullopt;
 		};
-		if (a_bytes.size() > 256u * 1024u * 1024u) return fail("DDS input exceeds inspection limits");
+		if (a_bytes.size() > kMaxInspectedDds) return fail("DDS input exceeds inspection limits");
 		DirectX::TexMetadata metadata{};
 		if (FAILED(DirectX::GetMetadataFromDDSMemory(a_bytes.data(), a_bytes.size(), DirectX::DDS_FLAGS_NONE, metadata)))
 			return fail("invalid DDS header or unsupported format");
@@ -139,12 +139,16 @@ namespace tesworld::texture
 			std::size_t row = 0, slice = 0;
 			if (FAILED(DirectX::ComputePitch(metadata.format, width, height, row, slice))) return fail("unsupported DDS storage format");
 			payload += static_cast<std::uint64_t>(slice) * metadata.arraySize;
-			if (payload > 256u * 1024u * 1024u || payload > a_bytes.size()) return fail("DDS payload is truncated or exceeds inspection limits");
+			if (payload > a_bytes.size()) return fail("DDS payload is truncated");
 			width = (std::max)(std::size_t{1}, width / 2);
 			height = (std::max)(std::size_t{1}, height / 2);
 		}
-		DirectX::ScratchImage stored;
-		if (FAILED(DirectX::LoadFromDDSMemory(a_bytes.data(), a_bytes.size(), DirectX::DDS_FLAGS_NONE, &metadata, stored)))
+		if (DirectX::IsCompressed(metadata.format)) {
+			// Stored as it's computed, after the header: no need for a second copy of what may be hundreds of megabytes.
+			constexpr std::size_t kHeader = 128, kDx10 = 20, kFourCC = 84;
+			const bool extended = std::memcmp(a_bytes.data() + kFourCC, "DX10", 4) == 0;
+			if (payload + kHeader + (extended ? kDx10 : 0) > a_bytes.size()) return fail("DDS payload is truncated");
+		} else if (DirectX::ScratchImage stored; FAILED(DirectX::LoadFromDDSMemory(a_bytes.data(), a_bytes.size(), DirectX::DDS_FLAGS_NONE, &metadata, stored)))
 			return fail("DDS image payload is invalid or truncated");
 		return DdsStructure{ static_cast<std::uint32_t>(metadata.width), static_cast<std::uint32_t>(metadata.height),
 			static_cast<std::uint32_t>(metadata.mipLevels), static_cast<std::uint32_t>(metadata.format),
