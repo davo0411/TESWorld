@@ -101,8 +101,9 @@ namespace tesworld::vfs
 		// Later roots have priority, so they overwrite earlier entries.
 		{
 			TW_ZONE("merge loose roots");
-			for (auto& index : indexes) {
-				for (auto& [path, file] : index) {
+			for (std::size_t i = 0; i < indexes.size(); ++i) {
+				for (auto& [path, file] : indexes[i]) {
+					if (a_options.leaveOut && a_options.leaveOut(a_options.looseRoots[i], path)) continue;
 					_loose.insert_or_assign(std::move(path), LooseFile{ .path = std::move(file.path), .size = file.size, .time = file.time });
 				}
 			}

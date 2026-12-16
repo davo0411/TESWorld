@@ -97,6 +97,8 @@ namespace tesworld::vfs
 		// Archives, lowest priority first, in the order the game loads them: the INI's archive lists, then each
 		// plugin's own archives in load order. Loose files win over every archive.
 		std::vector<std::filesystem::path> archives;
+		// Loose files to leave out, as if they weren't there, by their root and normalized path. None when empty.
+		std::function<bool(const std::filesystem::path& a_root, std::string_view a_path)> leaveOut;
 	};
 
 	struct Located

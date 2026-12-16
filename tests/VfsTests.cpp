@@ -165,6 +165,12 @@ int main()
 	const auto textures = files.Enumerate("Textures", ".DDS");
 	assert(textures.size() == 2 && textures[0] == "textures\\a.dds" && textures[1] == "textures\\b.dds");
 
+	// A root's file left out: the next root's is found.
+	const FileSystem without(FileSystemOptions{ .looseRoots = { data, mod }, .leaveOut = [&](const std::filesystem::path& a_root, std::string_view a_path) {
+		return a_root == mod && a_path == "textures\\a.dds";
+	} });
+	assert(AsText(without.Read("textures\\a.dds")) == "from data" && without.Exists("textures\\b.dds"));
+
 	// Stamps: the winning file's, loose or archived; a file written again (another size) is another stamp.
 	const auto looseStamp = files.Stamp("textures\\a.dds");
 	assert(looseStamp && looseStamp->origin == Origin::Loose && looseStamp->size == 8 && looseStamp->container == mod / "Textures" / "A.DDS");
