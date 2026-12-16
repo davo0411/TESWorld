@@ -91,7 +91,8 @@ namespace tesworld::plugin
 		// The record as the game has it: the last version, over an earlier one where it's a partial form. Throws
 		// RecordError when it's missing, deleted, or can't be copied whole.
 		[[nodiscard]] RecordCopy Copy(FormID a_id) const;
-		[[nodiscard]] RecordCopy Copy(RecordVersion a_version) const;
+		// One plugin's version: all of it, or only the subrecords of some types, when nothing else in it can matter.
+		[[nodiscard]] RecordCopy Copy(RecordVersion a_version, std::span<const FourCC> a_only = {}) const;
 
 		// A raw FormID of a plugin's in the load order's numbering. Throws RecordError for a master that isn't loaded.
 		[[nodiscard]] FormID ToLoadOrder(std::uint32_t a_plugin, std::uint32_t a_raw) const;
@@ -142,8 +143,9 @@ namespace tesworld::plugin
 
 		// A record of a type with a top-level group of its own, so neither a cell nor what's placed in one.
 		void Add(RecordCopy a_record);
-		// An exterior cell, in a worldspace that must be added too. Its XCLC places it, or its persistent flag.
-		void AddCell(RecordCopy a_cell, FormID a_world);
+		// An exterior cell, in a worldspace that must be added too. Its XCLC places it, or its persistent flag makes it the
+		// worldspace's persistent cell; a_persistentCell says one is that isn't flagged, which is told by where it stands.
+		void AddCell(RecordCopy a_cell, FormID a_world, bool a_persistentCell = false);
 		void AddInteriorCell(RecordCopy a_cell);
 		// A reference placed in a cell that must be added too. It goes into the persistent group if it's flagged
 		// persistent; a_persistentGroup puts one there that isn't, which the game then treats the same.

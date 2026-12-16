@@ -297,7 +297,7 @@ namespace tesworld::plugin
 		return text;
 	}
 
-	RecordCopy LoadOrder::Copy(RecordVersion a_version) const
+	RecordCopy LoadOrder::Copy(RecordVersion a_version, std::span<const FourCC> a_only) const
 	{
 		const auto& plugin = *_plugins.at(a_version.plugin);
 		const auto& node = plugin.tree->Nodes()[a_version.node];
@@ -316,6 +316,7 @@ namespace tesworld::plugin
 			const auto contents = plugin.tree->Open(node);
 			copy.fields.reserve(contents.Subrecords().size());
 			for (const auto& subrecord : contents.Subrecords()) {
+				if (!a_only.empty() && std::ranges::find(a_only, subrecord.signature) == a_only.end()) continue;
 				if (copy.header.signature == WRLD && subrecord.signature == MakeFourCC('O', 'F', 'S', 'T')) continue;   // places in its own file
 				auto& field = copy.fields.emplace_back(RecordCopy::Field{ subrecord.signature, { subrecord.data.begin(), subrecord.data.end() } });
 				const SubrecordVisitor visitor{

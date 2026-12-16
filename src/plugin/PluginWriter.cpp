@@ -123,12 +123,12 @@ namespace tesworld::plugin
 		_records[a_record.header.signature].emplace(id, std::move(a_record));
 	}
 
-	void OutputPlugin::AddCell(RecordCopy a_cell, FormID a_world)
+	void OutputPlugin::AddCell(RecordCopy a_cell, FormID a_world, bool a_persistentCell)
 	{
 		if (a_cell.header.signature != CELL) throw RecordError("not a cell: " + FourCCString(a_cell.header.signature));
 		if (a_world.IsEmpty()) throw RecordError("an exterior cell needs a worldspace");
 		std::optional<CellGrid> grid;
-		if ((a_cell.header.flags & flag::Persistent) == 0) {
+		if (!a_persistentCell && (a_cell.header.flags & flag::Persistent) == 0) {
 			const auto* data = a_cell.Find(XCLC);
 			if (!data) throw RecordError("cell " + FormID{ a_cell.header.formID }.ToString() + " has no place in its worldspace (XCLC)");
 			grid = Decode<CellGrid>(*data);

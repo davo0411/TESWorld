@@ -1,6 +1,7 @@
 #undef NDEBUG
 #include "PluginFixtures.h"
 
+#include <array>
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -248,6 +249,11 @@ namespace
 		assert(Says(Refused([&] { (void)order.Copy(FormID{ 0x01000804 }); }), "STAT 01000804 of other.esm"));
 		assert(Says(Refused([&] { (void)order.Copy(FormID{ 0x01000999 }); }), "no record"));
 
+		// Only some subrecords: the rest isn't read, so needn't be anything that can be.
+		const auto part = order.Copy(order.Versions(rock)[0], std::array{ Sig("DNAM") });
+		assert(part.fields.size() == 1 && U32(part.fields[0].data, 4) == 0x01000802);
+		assert(order.Copy(order.Versions(FormID{ 0x902 })[0], std::array{ Sig("OBND") }).fields.size() <= 1);
+
 		// Text comes out of the strings file.
 		assert(*order.Copy(FormID{ 0x900 }).Find(Sig("FULL")) == Text("Oak Door"));
 		assert(Says(Refused([&] { (void)order.Copy(FormID{ 0x902 }); }), "no string 120"));
@@ -402,6 +408,17 @@ namespace
 		auto cut = good;
 		cut.pop_back();
 		assert(!Sound(cut).empty());
+
+		// A worldspace's persistent cell without the flag goes where one with it does.
+		OutputPlugin unflagged(order);
+		unflagged.Add(order.Copy(FormID{ 0x3C }));
+		const RecordCopy persistent{ .header = { .signature = Sig("CELL"), .formID = OwnFormID(0x800).value } };
+		assert(Says(Refused([&] { OutputPlugin(order).AddCell(persistent, FormID{ 0x3C }); }), "XCLC"));
+		unflagged.AddCell(persistent, FormID{ 0x3C }, true);
+		const auto placed = unflagged.Build();
+		assert(Sound(placed).empty());
+		const PluginTree placedTree(placed);
+		assert(placedTree.Nodes().size() == 5 && !placedTree.Nodes()[4].isGroup && "TES4, the WRLD group, the world, its children, the cell");
 
 		// A file that isn't sound leaves the last one in place.
 		const auto path = folder.path / "Kept.esp";
