@@ -58,12 +58,14 @@ namespace tesworld::plugin
 			return bytes;
 		}
 
-		// What stands in a cell, among its persistent or its temporary children.
+		constexpr auto LAND = MakeFourCC('L', 'A', 'N', 'D');
+
+		// What a cell holds, among its persistent or its temporary children.
 		[[nodiscard]] bool IsPlaced(FourCC a_signature)
 		{
 			constexpr std::array types{ MakeFourCC('R', 'E', 'F', 'R'), MakeFourCC('A', 'C', 'H', 'R'), MakeFourCC('P', 'H', 'Z', 'D'), MakeFourCC('P', 'G', 'R', 'E'),
 				MakeFourCC('P', 'M', 'I', 'S'), MakeFourCC('P', 'A', 'R', 'W'), MakeFourCC('P', 'B', 'A', 'R'), MakeFourCC('P', 'B', 'E', 'A'), MakeFourCC('P', 'C', 'O', 'N'),
-				MakeFourCC('P', 'F', 'L', 'A') };
+				MakeFourCC('P', 'F', 'L', 'A'), LAND };
 			return std::ranges::find(types, a_signature) != types.end();
 		}
 
@@ -151,10 +153,11 @@ namespace tesworld::plugin
 	{
 		if (!IsPlaced(a_reference.header.signature)) throw RecordError("not a placed reference: " + FourCCString(a_reference.header.signature));
 		if (a_cell.IsEmpty()) throw RecordError("a placed reference needs a cell");
+		const bool persistent = a_persistentGroup || (a_reference.header.flags & flag::Persistent) != 0;
+		if (persistent && a_reference.header.signature == LAND) throw RecordError("a cell's terrain is never persistent");
 		Take(a_reference, a_cell.value);
 		auto& children = _placed[a_cell.value];
 		const auto id = a_reference.header.formID;
-		const bool persistent = a_persistentGroup || (a_reference.header.flags & flag::Persistent) != 0;
 		(persistent ? children.persistent : children.temporary).emplace(id, std::move(a_reference));
 	}
 
@@ -303,7 +306,12 @@ namespace tesworld::plugin
 			const auto group = [&](const std::map<std::uint32_t, RecordCopy>& a_records, GroupType a_type) {
 				if (a_records.empty()) return;
 				builder.BeginGroup({ .label = label, .type = a_type });
-				for (const auto& [id, record] : a_records) write(record);
+				// Terrain first, as nearly every plugin has it.
+				for (const bool land : { true, false }) {
+					for (const auto& [id, record] : a_records) {
+						if ((record.header.signature == LAND) == land) write(record);
+					}
+				}
 				builder.EndGroup();
 			};
 			group(found->second.persistent, GroupType::CellPersistent);

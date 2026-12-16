@@ -149,6 +149,7 @@ namespace tesworld::plugin
 		void AddInteriorCell(RecordCopy a_cell);
 		// A reference placed in a cell that must be added too. It goes into the persistent group if it's flagged
 		// persistent; a_persistentGroup puts one there that isn't, which the game then treats the same.
+		// A cell's terrain (LAND) is added so too, and is always temporary.
 		void AddPlaced(RecordCopy a_reference, FormID a_cell, bool a_persistentGroup = false);
 
 		// Lists a plugin of the load order as a master though no record needs it.

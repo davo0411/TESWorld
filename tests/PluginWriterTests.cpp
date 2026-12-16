@@ -122,6 +122,13 @@ namespace
 		assert(Says(Refused([] { (void)Links(REFR, Sig("XCHG"), Data(1.0f)); }), "no description of REFR's XCHG"));
 		assert((Links(Sig("ACHR"), Sig("XHOR"), Data(5u)) == Ids{ 5 }));
 
+		// Terrain: a texture for a quadrant, the quadrant and the layer.
+		constexpr auto LAND = Sig("LAND");
+		assert((Links(LAND, Sig("BTXT"), Data(5u, 0xFFFF0001u)) == Ids{ 5 }) && (Links(LAND, Sig("ATXT"), Data(5u, 2u)) == Ids{ 5 }));
+		assert((Links(LAND, Sig("VHGT"), Bytes(1096)) == Ids{}) && (Links(LAND, Sig("VNML"), Bytes(3267)) == Ids{}) && (Links(LAND, Sig("VTXT"), Bytes(24)) == Ids{}));
+		Refused([] { (void)Links(LAND, Sig("VHGT"), Bytes(1093)); });
+		Refused([] { (void)Links(LAND, Sig("VTXT"), Bytes(12)); });
+
 		const Placement at{ 1, -2, 3, 0.5f, 0, -0.5f };
 		assert(Decode<Placement>(Encode(at)) == at && Encode(at) == Data(1.0f, -2.0f, 3.0f, 0.5f, 0.0f, -0.5f));
 		Refused([] { (void)Decode<Placement>(Bytes(20)); });
@@ -419,6 +426,23 @@ namespace
 		assert(Sound(placed).empty());
 		const PluginTree placedTree(placed);
 		assert(placedTree.Nodes().size() == 5 && !placedTree.Nodes()[4].isGroup && "TES4, the WRLD group, the world, its children, the cell");
+
+		// A cell's terrain comes before its references, and is never persistent.
+		OutputPlugin terrain(order);
+		const FormID cellId{ OwnFormID(0x811).value };
+		terrain.Add(order.Copy(FormID{ 0x3C }));
+		terrain.AddCell(CellAt(0x811, 1, 1), FormID{ 0x3C });
+		terrain.AddPlaced({ .header = { .signature = Sig("REFR"), .formID = OwnFormID(0x812).value }, .fields = { { Sig("DATA"), Encode(Placement{}) } } }, cellId);
+		RecordCopy land{ .header = { .signature = Sig("LAND"), .formID = OwnFormID(0x813).value }, .fields = { { Sig("DATA"), Data(0u) } } };
+		assert(Says(Refused([&] { terrain.AddPlaced(land, cellId, true); }), "never persistent"));
+		terrain.AddPlaced(land, cellId);
+		const auto ground = terrain.Build();
+		assert(Sound(ground).empty());
+		const PluginTree groundTree(ground);
+		std::vector<tesworld::FourCC> signatures;
+		for (const auto& node : groundTree.Nodes())
+			if (!node.isGroup) signatures.push_back(groundTree.Record(node).signature);
+		assert((signatures == std::vector{ Sig("TES4"), Sig("WRLD"), Sig("CELL"), Sig("LAND"), Sig("REFR") }));
 
 		// A file that isn't sound leaves the last one in place.
 		const auto path = folder.path / "Kept.esp";

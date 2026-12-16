@@ -519,6 +519,14 @@ namespace tesworld::plugin
 		constexpr SubrecordDescription kPHZD[]{ kScripts, kBase, kEnableParent, kPersistentLocation, kScale, kPlacement };
 		constexpr SubrecordDescription kPGRE[]{ kBase, kOwner, kEnableParent, kScale, kPlacement };
 
+		// A cell's terrain, all of 56,127 in 171 plugins, versions 16 to 44: quadrant textures, and layers with where they show.
+		// Every value but 0 called a link here is the FormID of a landscape texture, or of none there is.
+		constexpr SubrecordDescription kLAND[]{
+			Sub<"DATA", Bytes<4>>(),                         // which of the rest it has
+			Sub<"VNML", Bytes<33 * 33 * 3>>(), Sub<"VHGT", Bytes<4 + 33 * 33 + 3>>(), Sub<"VCLR", Bytes<33 * 33 * 3>>(),
+			Sub<"BTXT", Link, Bytes<4>>(), Sub<"ATXT", Link, Bytes<4>>(), Sub<"VTXT", Each<Bytes<8>>>(),
+		};
+
 		// A quest with nothing but scripts and aliases that are a given reference, as DynDOLOD's two are. Conditions,
 		// stages, objectives and the other ways to fill an alias aren't described.
 		constexpr SubrecordDescription kQUST[]{
@@ -550,6 +558,7 @@ namespace tesworld::plugin
 			{ MakeFourCC('A', 'C', 'H', 'R'), kACHR, false },
 			{ MakeFourCC('P', 'H', 'Z', 'D'), kPHZD, false },
 			{ MakeFourCC('P', 'G', 'R', 'E'), kPGRE, false },
+			{ MakeFourCC('L', 'A', 'N', 'D'), kLAND, false },
 		};
 	}
 
