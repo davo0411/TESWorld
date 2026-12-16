@@ -33,6 +33,39 @@ namespace tesworld::platform
 		return std::filesystem::path(std::u8string(a_text.begin(), a_text.end()));
 	}
 
+	void WriteFileBytes(const std::filesystem::path& a_path, std::span<const std::uint8_t> a_bytes)
+	{
+		constexpr std::size_t kMost = std::size_t{ 1 } << 30;   // one call's bytes: both systems take a signed or 32-bit count
+#ifdef _WIN32
+		const HANDLE file = CreateFileW(a_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("failed to create file: " + PathToUtf8(a_path));
+		bool written = true;
+		while (written && !a_bytes.empty()) {
+			DWORD done = 0;
+			written = WriteFile(file, a_bytes.data(), static_cast<DWORD>(a_bytes.size() < kMost ? a_bytes.size() : kMost), &done, nullptr) && done != 0;
+			a_bytes = a_bytes.subspan(done);
+		}
+		written = written && FlushFileBuffers(file);
+		written = CloseHandle(file) && written;
+#else
+		const int file = open(a_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (file < 0) throw std::runtime_error("failed to create file: " + PathToUtf8(a_path));
+		bool written = true;
+		while (written && !a_bytes.empty()) {
+			const auto done = write(file, a_bytes.data(), a_bytes.size() < kMost ? a_bytes.size() : kMost);
+			written = done > 0;
+			if (written) a_bytes = a_bytes.subspan(static_cast<std::size_t>(done));
+		}
+		written = written && fsync(file) == 0;
+		written = close(file) == 0 && written;
+#endif
+		if (!written) {
+			std::error_code ignored;
+			std::filesystem::remove(a_path, ignored);
+			throw std::runtime_error("failed to write file: " + PathToUtf8(a_path));
+		}
+	}
+
 	std::vector<std::uint8_t> ReadFileBytes(const std::filesystem::path& a_path)
 	{
 		std::ifstream input(a_path, std::ios::binary);

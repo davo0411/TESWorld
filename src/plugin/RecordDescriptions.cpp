@@ -1,0 +1,282 @@
+#include "Layout.h"
+
+#include <array>
+#include <cstddef>
+#include <iterator>
+
+// The records Skyrim SE's LOD plugins copy or write: worldspaces, cells, and every kind of base object that can have
+// distant LOD. Subrecord lists and sizes come from surveying real plugins, with the game's own loaders to settle doubts
+// (addresses are SkyrimSE 1.6.1170's); the links are held to another reader's over a whole load order
+// (tesworld-plugindump --links).
+namespace tesworld::plugin
+{
+	using namespace layout;
+
+	namespace
+	{
+		using FileStatsLayout = Payload<Field<&FileStats::version>, Field<&FileStats::records>, Field<&FileStats::nextObjectID>>;
+		using CellGridLayout = Payload<Field<&CellGrid::x>, Field<&CellGrid::y>, Field<&CellGrid::hideLand>>;
+
+		template <class T>
+		struct LayoutOf;
+		template <>
+		struct LayoutOf<FileStats> { using Type = FileStatsLayout; };
+		template <>
+		struct LayoutOf<CellGrid> { using Type = CellGridLayout; };
+
+		// ---- Payloads that branch
+
+		// VMAD: the scripts attached to a record and their properties. Only the form without the fragments that quests,
+		// topics, packages, perks and scenes append: those would be bytes left over, so refused.
+		struct Scripts
+		{
+			static bool Object(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t a_format)
+			{
+				// A FormID and an alias: the FormID last since format 2.
+				return a_format == 1 ? WalkAll<Link, Bytes<4>>(a_cursor, a_visitor) : WalkAll<Bytes<4>, Link>(a_cursor, a_visitor);
+			}
+
+			static bool Value(Cursor& a_cursor, const SubrecordVisitor& a_visitor, std::int16_t a_format, std::uint8_t a_type)
+			{
+				if (a_type >= 11 && a_type <= 15) {
+					std::uint32_t count{};
+					if (!a_cursor.Read(count)) return false;
+					for (std::uint32_t i = 0; i < count; ++i) {
+						if (!Value(a_cursor, a_visitor, a_format, static_cast<std::uint8_t>(a_type - 10))) return false;
+					}
+					return true;
+				}
+				switch (a_type) {
+				case 0: return true;
+				case 1: return Object(a_cursor, a_visitor, a_format);
+				case 2: return Sized<std::uint16_t>::Walk(a_cursor, a_visitor);
+				case 3:
+				case 4: return a_cursor.Skip(4);
+				case 5: return a_cursor.Skip(1);
+				default: return false;
+				}
+			}
+
+			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
+			{
+				std::int16_t version{};
+				std::int16_t format{};
+				std::uint16_t scripts{};
+				if (!a_cursor.Read(version) || !a_cursor.Read(format) || !a_cursor.Read(scripts)) return false;
+				if (version < 2 || version > 5 || format < 1 || format > 2) return false;
+				const std::size_t status = version >= 4 ? 1 : 0;
+				for (std::uint16_t s = 0; s < scripts; ++s) {
+					std::uint16_t properties{};
+					if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Skip(status) || !a_cursor.Read(properties)) return false;
+					for (std::uint16_t p = 0; p < properties; ++p) {
+						std::uint8_t type{};
+						if (!Sized<std::uint16_t>::Walk(a_cursor, a_visitor) || !a_cursor.Read(type) || !a_cursor.Skip(status)) return false;
+						if (!Value(a_cursor, a_visitor, format, type)) return false;
+					}
+				}
+				return true;
+			}
+		};
+
+		// COED: an item's owner, then a global variable for an NPC or a rank for a faction, then the item's condition.
+		struct ItemOwner
+		{
+			static bool Walk(Cursor& a_cursor, const SubrecordVisitor& a_visitor)
+			{
+				if (a_cursor.Left() != 12) return false;
+				const auto owner = a_visitor.link(a_cursor.at);
+				a_cursor.at += 4;
+				const auto type = owner == 0 ? std::optional<FourCC>(MakeFourCC('F', 'A', 'C', 'T')) : a_visitor.typeOf ? a_visitor.typeOf(owner) : std::nullopt;
+				if (type == MakeFourCC('N', 'P', 'C', '_')) a_visitor.link(a_cursor.at);
+				else if (type != MakeFourCC('F', 'A', 'C', 'T')) return false;
+				a_cursor.at += 8;
+				return true;
+			}
+		};
+
+		// ---- Subrecords many records share
+
+		constexpr auto kEditorID = Sub<"EDID", Rest>();
+		constexpr auto kScripts = Since(18, Older::Refuse, Sub<"VMAD", Scripts>());
+		constexpr auto kBounds = Sub<"OBND", Bytes<12>>();
+		constexpr auto kFullName = Localized<"FULL">();
+
+		// A model, the hashes of its textures and the texture sets that replace its own. The hashes are only for loading
+		// the textures early; before version 40 they're laid out another way (0x1401E6400), and reading them as today's
+		// would take a hash for a count. An alternate texture has its index since version 15 (0x1401E7700).
+		using AlternateTextures = Payload<Counted<std::uint32_t, Sized<std::uint32_t>, Link, Bytes<4>>>;
+		constexpr auto kModel = Sub<"MODL", Rest>();
+		constexpr auto kModelHashes = Since(40, Older::Drop, Sub<"MODT", Rest>());
+		constexpr auto kModelTextures = Since(15, Older::Refuse, SubOf<"MODS", AlternateTextures>());
+
+		// Destruction: health, then stages, each with an explosion, its debris and perhaps a model of its own.
+		constexpr auto kDestruction = Sub<"DEST", Bytes<8>>();
+		constexpr auto kStage = Sub<"DSTD", Bytes<8>, Link, Link, Bytes<4>>();
+		constexpr auto kStageModel = Sub<"DMDL", Rest>();
+		constexpr auto kStageHashes = Since(40, Older::Drop, Sub<"DMDT", Rest>());
+		constexpr auto kStageTextures = Since(15, Older::Refuse, SubOf<"DMDS", AlternateTextures>());
+		constexpr auto kStageEnd = Sub<"DSTF">();
+
+		constexpr auto kKeywordCount = Sub<"KSIZ", Bytes<4>>();
+		constexpr auto kKeywords = Sub<"KWDA", Each<Link>>();
+
+		// ---- Records
+
+		constexpr SubrecordDescription kTES4[]{
+			SubOf<"HEDR", FileStatsLayout>(), Sub<"CNAM", Rest>(), Sub<"SNAM", Rest>(), Sub<"MAST", Rest>(), Sub<"DATA", Bytes<8>>(),
+			Sub<"ONAM", Each<Link>>(), Sub<"SCRN", Rest>(), Sub<"INTV", Bytes<4>>(), Sub<"INCC", Bytes<4>>(),
+		};
+
+		constexpr SubrecordDescription kKYWD[]{ kEditorID, Sub<"CNAM", Bytes<4>>() };
+
+		constexpr SubrecordDescription kSTAT[]{
+			kEditorID, kScripts, kBounds, kModel, kModelHashes, kModelTextures,
+			Sub<"DNAM", Bytes<4>, Link, Tail<Bytes<4>>>(),   // the steepest slope its material shows on, the material, flags
+			Sub<"MNAM", Bytes<4 * 260>>(),                   // a model for each LOD level; the game never reads it (0x140281D60)
+		};
+
+		constexpr SubrecordDescription kMSTT[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kKeywordCount, kKeywords,
+			Sub<"DATA", Bytes<1>>(), Sub<"SNAM", Link>(),
+		};
+
+		constexpr SubrecordDescription kTREE[]{
+			kEditorID, kScripts, kBounds, kModel, kModelHashes, kModelTextures,
+			Sub<"PFIG", Link>(), Sub<"SNAM", Link>(), Sub<"PFPC", Bytes<4>>(), kFullName, Sub<"CNAM", Bytes<48>>(),
+		};
+
+		constexpr SubrecordDescription kACTI[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kKeywordCount, kKeywords,
+			Sub<"PNAM", Bytes<4>>(), Sub<"SNAM", Link>(), Sub<"VNAM", Link>(), Sub<"WNAM", Link>(), Localized<"RNAM">(),
+			Sub<"FNAM", Bytes<2>>(), Sub<"KNAM", Link>(),
+		};
+
+		constexpr SubrecordDescription kTACT[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kKeywordCount, kKeywords,
+			Sub<"PNAM", Bytes<4>>(), Sub<"SNAM", Link>(), Sub<"FNAM", Bytes<2>>(), Sub<"VNAM", Link>(),
+		};
+
+		constexpr SubrecordDescription kDOOR[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd,
+			Sub<"SNAM", Link>(), Sub<"ANAM", Link>(), Sub<"BNAM", Link>(), Sub<"FNAM", Bytes<1>>(),
+		};
+
+		constexpr SubrecordDescription kCONT[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			Sub<"COCT", Bytes<4>>(), Sub<"CNTO", Link, Bytes<4>>(), Sub<"COED", ItemOwner>(),
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd,
+			Sub<"DATA", Bytes<5>>(), Sub<"SNAM", Link>(), Sub<"QNAM", Link>(),
+		};
+
+		constexpr SubrecordDescription kFURN[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kKeywordCount, kKeywords,
+			Sub<"PNAM", Bytes<4>>(), Sub<"FNAM", Bytes<2>>(),
+			Since(37, Older::Refuse, Sub<"KNAM", Link>()),   // a marker's keyword before that (0x140268A30)
+			Sub<"MNAM", Bytes<4>>(), Sub<"WBDT", Bytes<2>>(), Sub<"NAM1", Link>(),
+			Sub<"ENAM", Bytes<4>>(), Sub<"NAM0", Bytes<4>>(), Sub<"FNMK", Link>(), Sub<"FNPR", Bytes<4>>(), Sub<"XMRK", Rest>(),
+		};
+
+		constexpr SubrecordDescription kFLOR[]{
+			kEditorID, kScripts, kBounds, kFullName, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kKeywordCount, kKeywords,
+			Sub<"PNAM", Bytes<4>>(), Localized<"RNAM">(), Sub<"FNAM", Bytes<2>>(), Sub<"PFIG", Link>(), Sub<"SNAM", Link>(), Sub<"PFPC", Bytes<4>>(),
+		};
+
+		constexpr SubrecordDescription kLIGH[]{
+			kEditorID, kScripts, kBounds, kModel, kModelHashes, kModelTextures,
+			kDestruction, kStage, kStageModel, kStageHashes, kStageTextures, kStageEnd, kFullName, Sub<"ICON", Rest>(), Sub<"MICO", Rest>(),
+			Sub<"DATA", Bytes<48>>(), Sub<"FNAM", Bytes<4>>(), Sub<"SNAM", Link>(),
+		};
+
+		// A collection's parts: a base, then where it stands (position, rotation, scale), as often as it does.
+		constexpr SubrecordDescription kSCOL[]{
+			kEditorID, kScripts, kBounds, kModel, kModelHashes, kModelTextures, Sub<"ONAM", Link>(), Sub<"DATA", Each<Bytes<28>>>(),
+		};
+
+		constexpr SubrecordDescription kCELL[]{
+			kEditorID, kFullName,
+			Sub<"DATA", Bytes<1>, Tail<Bytes<1>>>(), SubOf<"XCLC", CellGridLayout>(), Sub<"XCLL", Rest>(),
+			Sub<"TVDT", Bytes<684>>(),                       // what can be seen from the cell (0x1402B2640)
+			Sub<"MHDT", Rest>(), Sub<"LTMP", Link>(), Sub<"LNAM", Bytes<4>>(), Sub<"XCLW", Bytes<4>>(), Sub<"XNAM", Rest>(),
+			Sub<"XCLR", Each<Link>>(), Sub<"XLCN", Link>(), Sub<"XWCN", Bytes<4>>(), Sub<"XWCS", Bytes<4>>(), Sub<"XWCU", Each<Bytes<16>>>(),
+			Sub<"XCWT", Link>(), Sub<"XOWN", Link>(), Sub<"XRNK", Bytes<4>>(), Sub<"XILL", Link>(), Sub<"XWEM", Rest>(), Sub<"XCCM", Link>(),
+			Sub<"XCAS", Link>(), Sub<"XEZN", Link>(), Sub<"XCMO", Link>(), Sub<"XCIM", Link>(),
+		};
+
+		constexpr SubrecordDescription kWRLD[]{
+			kEditorID,
+			Sub<"RNAM", Bytes<4>, Counted<std::uint32_t, Link, Bytes<4>>>(),   // a cell's large references
+			Sub<"MHDT", Rest>(), kFullName, Sub<"WCTR", Bytes<4>>(), Sub<"LTMP", Link>(), Sub<"XEZN", Link>(), Sub<"XLCN", Link>(),
+			Sub<"WNAM", Link>(), Sub<"PNAM", Bytes<2>>(), Sub<"CNAM", Link>(), Sub<"NAM2", Link>(), Sub<"NAM3", Link>(), Sub<"NAM4", Bytes<4>>(),
+			Sub<"DNAM", Bytes<8>>(), Sub<"ICON", Rest>(), kModel, kModelHashes, kModelTextures, Sub<"MNAM", Rest>(), Sub<"ONAM", Bytes<16>>(),
+			Sub<"NAMA", Bytes<4>>(), Sub<"DATA", Bytes<1>>(), Sub<"NAM0", Bytes<8>>(), Sub<"NAM9", Bytes<8>>(), Sub<"ZNAM", Link>(),
+			Sub<"NNAM", Rest>(), Sub<"XNAM", Rest>(), Sub<"TNAM", Rest>(), Sub<"UNAM", Rest>(), Sub<"XWEM", Rest>(),
+			Sub<"OFST", Rest>(),                              // where the cells are in its own file: worthless in another
+		};
+
+		constexpr RecordDescription kRecords[]{
+			{ MakeFourCC('T', 'E', 'S', '4'), kTES4 },
+			{ MakeFourCC('K', 'Y', 'W', 'D'), kKYWD },
+			{ MakeFourCC('A', 'C', 'T', 'I'), kACTI },
+			{ MakeFourCC('T', 'A', 'C', 'T'), kTACT },
+			{ MakeFourCC('C', 'O', 'N', 'T'), kCONT },
+			{ MakeFourCC('D', 'O', 'O', 'R'), kDOOR },
+			{ MakeFourCC('L', 'I', 'G', 'H'), kLIGH },
+			{ MakeFourCC('S', 'T', 'A', 'T'), kSTAT },
+			{ MakeFourCC('S', 'C', 'O', 'L'), kSCOL },
+			{ MakeFourCC('M', 'S', 'T', 'T'), kMSTT },
+			{ MakeFourCC('T', 'R', 'E', 'E'), kTREE },
+			{ MakeFourCC('F', 'L', 'O', 'R'), kFLOR },
+			{ MakeFourCC('F', 'U', 'R', 'N'), kFURN },
+			{ MakeFourCC('C', 'E', 'L', 'L'), kCELL },
+			{ MakeFourCC('W', 'R', 'L', 'D'), kWRLD },
+		};
+	}
+
+	template <class T>
+	T Decode(std::span<const std::uint8_t> a_data)
+	{
+		T value{};
+		if (!LayoutOf<T>::Type::Read(a_data, value)) throw RecordError("subrecord has an unexpected size: " + std::to_string(a_data.size()));
+		return value;
+	}
+
+	template <class T>
+	std::vector<std::uint8_t> Encode(const T& a_value)
+	{
+		return LayoutOf<T>::Type::Write(a_value);
+	}
+
+	template FileStats Decode<FileStats>(std::span<const std::uint8_t>);
+	template CellGrid Decode<CellGrid>(std::span<const std::uint8_t>);
+	template std::vector<std::uint8_t> Encode<FileStats>(const FileStats&);
+	template std::vector<std::uint8_t> Encode<CellGrid>(const CellGrid&);
+
+	const SubrecordDescription* RecordDescription::Find(FourCC a_signature) const noexcept
+	{
+		const auto found = std::ranges::find(subrecords, a_signature, &SubrecordDescription::signature);
+		return found == subrecords.end() ? nullptr : &*found;
+	}
+
+	const RecordDescription* Describe(FourCC a_signature) noexcept
+	{
+		const auto found = std::ranges::find(kRecords, a_signature, &RecordDescription::signature);
+		return found == std::end(kRecords) ? nullptr : found;
+	}
+
+	std::span<const RecordDescription> Descriptions() noexcept { return kRecords; }
+
+	void Walk(const RecordDescription& a_record, FourCC a_signature, std::span<const std::uint8_t> a_data, const SubrecordVisitor& a_visitor)
+	{
+		const auto* description = a_record.Find(a_signature);
+		if (!description) throw RecordError("no description of " + FourCCString(a_record.signature) + "'s " + FourCCString(a_signature));
+		if (!description->walk(a_data, a_visitor)) {
+			throw RecordError(FourCCString(a_record.signature) + "'s " + FourCCString(a_signature) + " doesn't have the layout described (" + std::to_string(a_data.size()) + " bytes)");
+		}
+	}
+}

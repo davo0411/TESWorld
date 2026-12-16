@@ -10,6 +10,8 @@
 namespace tesworld::platform
 {
 	[[nodiscard]] std::vector<std::uint8_t> ReadFileBytes(const std::filesystem::path& a_path);
+	// Writes a whole file and has the OS put it on the disk before returning. Throws, having deleted what it wrote.
+	void WriteFileBytes(const std::filesystem::path& a_path, std::span<const std::uint8_t> a_bytes);
 
 	// Paths as UTF-8 text and back. On Windows std::filesystem::path::string() uses the ANSI code page and throws on
 	// characters outside it, and a path made from a std::string reads it in that code page.

@@ -3,13 +3,16 @@
 //                                        come out byte for byte. Files are only read.
 
 #include "tesworld/Platform.h"
-#include "tesworld/PluginTree.h"
+#include "tesworld/PluginRecords.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace tesworld;
@@ -53,6 +56,63 @@ namespace
 		}
 	}
 
+	[[nodiscard]] bool Links(const std::filesystem::path& a_path)
+	{
+		const auto name = LowerAscii(platform::PathToUtf8(a_path.filename()));
+		bool whole = true;
+		try {
+			const auto view = platform::MapFileBytes(a_path);
+			const PluginTree file(view.Span());
+			const auto nodes = file.Nodes();
+			std::vector<std::string> masters;
+			const auto header = file.Open(nodes[0]);
+			for (const auto& subrecord : header.Subrecords()) {
+				if (subrecord.signature == MakeFourCC('M', 'A', 'S', 'T')) masters.push_back(LowerAscii(std::string(subrecord.data.begin(), std::ranges::find(subrecord.data, std::uint8_t{ 0 }))));
+			}
+			const auto key = [&](std::uint32_t a_id) {
+				char object[16];
+				std::snprintf(object, sizeof(object), ":%06x", a_id & 0xFFFFFFu);
+				return (a_id >> 24 < masters.size() ? masters[a_id >> 24] : name) + object;
+			};
+			std::unordered_map<std::uint32_t, FourCC> types;
+			for (const auto& node : nodes) {
+				if (!node.isGroup) types.emplace(file.Record(node).formID, file.Record(node).signature);
+			}
+			for (std::size_t i = 1; i < nodes.size(); ++i) {
+				if (nodes[i].isGroup) continue;
+				const auto record = file.Record(nodes[i]);
+				const auto* description = Describe(record.signature);
+				if (!description) continue;
+				const auto type = FourCCString(record.signature);
+				std::set<std::string> links;
+				const auto contents = file.Open(nodes[i]);
+				for (const auto& subrecord : contents.Subrecords()) {
+					try {
+						Walk(*description, subrecord.signature, subrecord.data, { .link = [&](std::size_t a_offset) {
+							std::uint32_t id;
+							std::memcpy(&id, subrecord.data.data() + a_offset, sizeof(id));
+							if (id != 0 && id != 0xFFFFFFFFu) links.insert(key(id));
+							return id;
+						}, .typeOf = [&](std::uint32_t a_id) {
+							const auto found = types.find(a_id);
+							return found == types.end() ? std::nullopt : std::optional(found->second);
+						} });
+					} catch (const RecordError& error) {
+						std::fprintf(stderr, "REFUSED %s %s: %s\n", key(record.formID).c_str(), type.c_str(), error.what());
+						whole = false;
+					}
+				}
+				std::printf("%s|%s|%s|", name.c_str(), key(record.formID).c_str(), type.c_str());
+				for (const auto& link : links) std::printf(" %s", link.c_str());
+				std::putchar('\n');
+			}
+			return whole;
+		} catch (const std::exception& error) {
+			std::fprintf(stderr, "REFUSED %s: %s\n", name.c_str(), error.what());
+			return false;
+		}
+	}
+
 	[[nodiscard]] bool Check(const std::filesystem::path& a_path)
 	{
 		const auto name = platform::PathToUtf8(a_path.filename());
@@ -75,16 +135,18 @@ int main(int a_argc, char** a_argv)
 {
 	std::vector<std::filesystem::path> paths;
 	bool check = false;
+	bool links = false;
 	for (int i = 1; i < a_argc; ++i) {
 		if (std::string_view(a_argv[i]) == "--check") check = true;
+		else if (std::string_view(a_argv[i]) == "--links") links = true;
 		else paths.push_back(platform::PathFromUtf8(a_argv[i]));
 	}
-	if (paths.empty() || (!check && paths.size() != 1)) {
-		std::fprintf(stderr, "tesworld-plugindump <plugin> | --check <plugin or folder>...\n");
+	if (paths.empty() || (check && links) || (!check && !links && paths.size() != 1)) {
+		std::fprintf(stderr, "tesworld-plugindump <plugin> | --check <plugin or folder>... | --links <plugin or folder>...\n");
 		return 2;
 	}
 	try {
-		if (!check) {
+		if (!check && !links) {
 			Dump(paths[0]);
 			return 0;
 		}
@@ -92,7 +154,7 @@ int main(int a_argc, char** a_argv)
 		std::size_t total = 0;
 		const auto one = [&](const std::filesystem::path& a_path) {
 			++total;
-			exact += Check(a_path) ? 1u : 0u;
+			exact += (links ? Links(a_path) : Check(a_path)) ? 1u : 0u;
 		};
 		for (const auto& path : paths) {
 			if (!std::filesystem::is_directory(path)) {
@@ -103,7 +165,7 @@ int main(int a_argc, char** a_argv)
 				if (entry.is_regular_file() && IsPlugin(entry.path())) one(entry.path());
 			}
 		}
-		std::printf("%zu of %zu plugins rebuilt byte for byte\n", exact, total);
+		std::fprintf(stderr, "%zu of %zu plugins %s\n", exact, total, links ? "read whole" : "rebuilt byte for byte");
 		return exact == total && total != 0 ? 0 : 1;
 	} catch (const std::exception& error) {
 		std::fprintf(stderr, "%s\n", error.what());
