@@ -252,7 +252,7 @@ namespace tesworld::render
 				if (a_device.resource && a_device.bytes >= a_bytes) return;
 				if (a_device.resource) _gpu.Release(a_device);
 				const auto bytes = (std::max)(a_bytes, a_device.bytes * 3 / 2);
-				a_device = _gpu.CreateDeviceBuffer(bytes, !a_uav, a_uav, a_name);
+				a_device = _gpu.CreateDeviceBuffer(rhi::ContentLifetime::Transient, bytes, !a_uav, a_uav, a_name);
 				a_host = _gpu.CreateMapped(a_device.bytes, a_heap, a_name);
 			}
 
