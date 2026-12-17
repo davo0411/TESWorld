@@ -243,7 +243,7 @@ namespace tesworld::gpu
 				const auto bottomScratch = AlignUp(bottomSizes.scratchDataSizeInBytes, kStructureAlignment);
 				const auto topScratch = AlignUp(topSizes.scratchDataSizeInBytes, kStructureAlignment);
 				rhi::ResourcePtr scratch;
-				Check(device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(bottomScratch + topScratch, rhi::HeapType::DeviceLocal, rhi::RF_AllowUnorderedAccess,
+				Check(device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, bottomScratch + topScratch, rhi::HeapType::DeviceLocal, rhi::RF_AllowUnorderedAccess,
 							  "tesworld visibility scratch"),
 						  scratch),
 					"acceleration structure scratch");
@@ -285,7 +285,7 @@ namespace tesworld::gpu
 			{
 				auto device = _gpu.Device();
 				const auto bytes = AlignUp(a_sizes.resultDataMaxSizeInBytes, kStructureAlignment);
-				Check(device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(bytes, rhi::HeapType::DeviceLocal,
+				Check(device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Static, bytes, rhi::HeapType::DeviceLocal,
 							  static_cast<rhi::ResourceFlags>(rhi::RF_RaytracingAccelerationStructure | rhi::RF_AllowUnorderedAccess), a_name),
 						  a_storage),
 					a_name);
@@ -394,7 +394,7 @@ namespace tesworld::gpu
 				}
 				if (a_frame.output.bytes < outputBytes) {
 					_gpu.Release(a_frame.output);
-					a_frame.output = _gpu.CreateDeviceBuffer(static_cast<std::uint64_t>(_frameGroups) * _targets * 4, false, true, "tesworld visibility output");
+					a_frame.output = _gpu.CreateDeviceBuffer(rhi::ContentLifetime::Transient, static_cast<std::uint64_t>(_frameGroups) * _targets * 4, false, true, "tesworld visibility output");
 					a_frame.readback = _gpu.CreateMapped(a_frame.output.bytes, rhi::HeapType::Readback, "tesworld visibility readback");
 				}
 				auto* ranges = reinterpret_cast<std::uint32_t*>(a_frame.input.mapped);

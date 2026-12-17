@@ -25,7 +25,8 @@ if(NOT TARGET BasicRHI::BasicRHI)
 endif()
 if(NOT TARGET OpenRenderGraph::OpenRenderGraph)
 	set(OPENRENDERGRAPH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-	set(OPENRENDERGRAPH_ENABLE_DEBUG_UI OFF CACHE BOOL "" FORCE)
+	set(OPENRENDERGRAPH_ENABLE_SCHEDULE_UI OFF CACHE BOOL "" FORCE)
+	set(OPENRENDERGRAPH_ENABLE_MEMORY_UI OFF CACHE BOOL "" FORCE)
 	set(OPENRENDERGRAPH_ENABLE_SUBMODULE_FALLBACK OFF CACHE BOOL "" FORCE)
 endif()
 
@@ -42,7 +43,7 @@ endif()
 if(NOT TARGET BasicRHI::BasicRHI)
 	FetchContent_Declare(BasicRHI
 		GIT_REPOSITORY https://github.com/panthuncia/BasicRHI.git
-		GIT_TAG 12750f7754905271ce3cc0be58860455824dd492
+		GIT_TAG 9c84092c7be519846ea3d9f5483d0ff716ce21e1
 		EXCLUDE_FROM_ALL
 		SYSTEM)
 	FetchContent_MakeAvailable(BasicRHI)
@@ -53,7 +54,7 @@ endif()
 if(NOT TARGET OpenRenderGraph::OpenRenderGraph)
 	FetchContent_Declare(OpenRenderGraph
 		GIT_REPOSITORY https://github.com/panthuncia/OpenRenderGraph.git
-		GIT_TAG 36ce3136e640a2c09d75336fb8e4e63e1c28220f
+		GIT_TAG cbca21f53ad12f463295ff9989b3194a36a80ab4
 		EXCLUDE_FROM_ALL
 		SYSTEM)
 	FetchContent_MakeAvailable(OpenRenderGraph)
