@@ -55,11 +55,11 @@ namespace tesworld::gpu::detail
 		const auto grown = [](std::uint64_t a_bytes) { return (std::max<std::uint64_t>)(a_bytes, 16) * 3 / 2; };
 		if (a_buffers.scratch.bytes < a_layout._scratch) {
 			_gpu.Release(a_buffers.scratch);
-			a_buffers.scratch = _gpu.CreateDeviceBuffer(grown(a_layout._scratch), false, true, a_name);
+			a_buffers.scratch = _gpu.CreateDeviceBuffer(rhi::ContentLifetime::Transient, grown(a_layout._scratch), false, true, a_name);
 		}
 		if (a_buffers.blocks.bytes < (std::max<std::uint64_t>)(a_layout._blocks, 16)) {
 			_gpu.Release(a_buffers.blocks);
-			a_buffers.blocks = _gpu.CreateDeviceBuffer(grown(a_layout._blocks), false, true, a_name);
+			a_buffers.blocks = _gpu.CreateDeviceBuffer(rhi::ContentLifetime::Transient, grown(a_layout._blocks), false, true, a_name);
 		}
 		if (a_layout._upload > 0 && a_buffers.upload.bytes < a_layout._upload) {
 			a_buffers.upload = _gpu.CreateMapped(grown(a_layout._upload), rhi::HeapType::Upload, a_name);

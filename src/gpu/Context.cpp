@@ -289,7 +289,7 @@ namespace tesworld::gpu
 				.epochOrder = {},
 			});
 #endif
-			_heartbeat = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, 256, true);
+			_heartbeat = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Transient, rhi::HeapType::DeviceLocal, 256, true);
 			org::BufferBase::DescriptorRequirements requirements{};
 			requirements.createUAV = true;
 			requirements.uavDesc = { .dimension = rhi::UavDim::Buffer,
@@ -468,7 +468,7 @@ namespace tesworld::gpu
 			} else {
 				clear.rgba[0] = clear.rgba[1] = clear.rgba[2] = clear.rgba[3] = 0.0f;
 			}
-			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Tex2D(a_format, rhi::HeapType::DeviceLocal, a_width, a_height, 1, 1, 1,
+			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Tex2D(rhi::ContentLifetime::Transient, a_format, rhi::HeapType::DeviceLocal, a_width, a_height, 1, 1, 1,
 						  rhi::ResourceLayout::Undefined, &clear, a_depth ? rhi::RF_AllowDepthStencil : rhi::RF_AllowRenderTarget, a_name),
 					  texture.resource),
 				a_name);
@@ -512,7 +512,7 @@ namespace tesworld::gpu
 		{
 			MappedBuffer buffer;
 			buffer.bytes = (std::max<std::uint64_t>)(a_bytes, 256);
-			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(buffer.bytes, a_heap, rhi::RF_None, a_name), buffer.resource), a_name);
+			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, buffer.bytes, a_heap, rhi::RF_None, a_name), buffer.resource), a_name);
 			void* mapped = nullptr;
 			buffer.resource->Map(&mapped, 0, a_heap == rhi::HeapType::Readback ? buffer.bytes : 0);
 			buffer.mapped = static_cast<std::byte*>(mapped);
@@ -532,12 +532,12 @@ namespace tesworld::gpu
 			return _nextDescriptor++;
 		}
 
-		DeviceBuffer ContextImpl::CreateDeviceBuffer(std::uint64_t a_bytes, bool a_srv, bool a_uav, const char* a_name)
+		DeviceBuffer ContextImpl::CreateDeviceBuffer(rhi::ContentLifetime a_lifetime, std::uint64_t a_bytes, bool a_srv, bool a_uav, const char* a_name)
 		{
 			DeviceBuffer buffer;
 			buffer.bytes = (a_bytes + 255) / 256 * 256;
 			Check(_device->CreateCommittedResource(
-					  rhi::helpers::ResourceDesc::Buffer(buffer.bytes, rhi::HeapType::DeviceLocal, a_uav ? rhi::RF_AllowUnorderedAccess : rhi::RF_None, a_name),
+					  rhi::helpers::ResourceDesc::Buffer(a_lifetime, buffer.bytes, rhi::HeapType::DeviceLocal, a_uav ? rhi::RF_AllowUnorderedAccess : rhi::RF_None, a_name),
 					  buffer.resource),
 				a_name);
 			if (a_srv) {
@@ -570,7 +570,7 @@ namespace tesworld::gpu
 
 		DeviceBuffer ContextImpl::Upload(std::span<const std::byte> a_bytes, const char* a_name)
 		{
-			auto buffer = CreateDeviceBuffer(a_bytes.size(), true, false, a_name);
+			auto buffer = CreateDeviceBuffer(rhi::ContentLifetime::Static, a_bytes.size(), true, false, a_name);
 			auto staging = std::make_shared<MappedBuffer>(CreateMapped(a_bytes.size(), rhi::HeapType::Upload, a_name));
 			std::memcpy(staging->mapped, a_bytes.data(), a_bytes.size());
 			const auto destination = buffer.resource->GetHandle();
@@ -588,7 +588,7 @@ namespace tesworld::gpu
 			}
 			const auto mips = static_cast<std::uint32_t>(a_levels.size());
 			SampledTexture texture{ .width = a_levels[0].width, .height = a_levels[0].height, .mips = mips };
-			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Tex2D(a_format, rhi::HeapType::DeviceLocal, texture.width, texture.height,
+			Check(_device->CreateCommittedResource(rhi::helpers::ResourceDesc::Tex2D(rhi::ContentLifetime::Static, a_format, rhi::HeapType::DeviceLocal, texture.width, texture.height,
 						  static_cast<std::uint16_t>(mips), 1, 1, rhi::ResourceLayout::Undefined, nullptr, rhi::RF_None, a_name),
 					  texture.resource),
 				a_name);
@@ -852,7 +852,7 @@ namespace tesworld::gpu
 		auto& impl = *_impl;
 		impl.Run([&] {
 			auto program = impl.CreateProgram("Fill", "FillCS", sizeof(layout::FillConstants) / 4);
-			auto buffer = impl.CreateDeviceBuffer(kCount * 4, false, true, "tesworld self test");
+			auto buffer = impl.CreateDeviceBuffer(rhi::ContentLifetime::Transient, kCount * 4, false, true, "tesworld self test");
 			auto readback = impl.CreateMapped(kCount * 4, rhi::HeapType::Readback, "tesworld self test readback");
 			const layout::FillConstants constants{ .buffer = buffer.uav, .count = kCount, .value = kValue, .pad = 0 };
 			impl.ExecuteFrame(

@@ -177,7 +177,7 @@ namespace tesworld::gpu
 				if (a_bytes.empty()) {
 					throw std::invalid_argument("GPU: an empty upload");
 				}
-				auto buffer = _context.CreateDeviceBuffer(a_bytes.size(), true, false, "tesworld transient upload");
+				auto buffer = _context.CreateDeviceBuffer(rhi::ContentLifetime::Transient, a_bytes.size(), true, false, "tesworld transient upload");
 				auto staging = _context.CreateMapped(a_bytes.size(), rhi::HeapType::Upload, "tesworld transient staging");
 				std::memcpy(staging.mapped, a_bytes.data(), a_bytes.size());
 				_commands.CopyBufferRegion(buffer.resource->GetHandle(), 0, staging.resource->GetHandle(), 0, a_bytes.size());
@@ -193,7 +193,7 @@ namespace tesworld::gpu
 				if (a_bytes == 0) {
 					throw std::invalid_argument("GPU: an empty scratch buffer");
 				}
-				return Keep(_context.CreateDeviceBuffer(a_bytes, true, true, "tesworld transient scratch"));
+				return Keep(_context.CreateDeviceBuffer(rhi::ContentLifetime::Transient, a_bytes, true, true, "tesworld transient scratch"));
 			}
 
 		private:
@@ -254,7 +254,7 @@ namespace tesworld::gpu
 		auto& impl = _context.Impl();
 		Buffer result;
 		impl.Run([&] {
-			auto buffer = impl.CreateDeviceBuffer(a_bytes, true, a_writable, a_name);
+			auto buffer = impl.CreateDeviceBuffer(rhi::ContentLifetime::Persistent, a_bytes, true, a_writable, a_name);
 			result = Buffer{ .id = _state->next++, .bytes = buffer.bytes, .srv = buffer.srv, .uav = buffer.uav };
 			_state->buffers.emplace(result.id, std::move(buffer));
 		});

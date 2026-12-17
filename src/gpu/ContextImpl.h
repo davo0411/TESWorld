@@ -167,7 +167,7 @@ namespace tesworld::gpu::detail
 		[[nodiscard]] rhi::DescriptorSlot RtvSlot(std::uint32_t a_index) const;
 		[[nodiscard]] rhi::DescriptorSlot DsvSlot(std::uint32_t a_index) const;
 		[[nodiscard]] MappedBuffer CreateMapped(std::uint64_t a_bytes, rhi::HeapType a_heap, const char* a_name);
-		[[nodiscard]] DeviceBuffer CreateDeviceBuffer(std::uint64_t a_bytes, bool a_srv, bool a_uav, const char* a_name);
+		[[nodiscard]] DeviceBuffer CreateDeviceBuffer(rhi::ContentLifetime a_lifetime, std::uint64_t a_bytes, bool a_srv, bool a_uav, const char* a_name);
 		void Release(DeviceBuffer& a_buffer);
 		// A device buffer the kernels read (SRV), its bytes copied in by a frame of its own, waited for.
 		[[nodiscard]] DeviceBuffer Upload(std::span<const std::byte> a_bytes, const char* a_name);
