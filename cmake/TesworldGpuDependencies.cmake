@@ -43,7 +43,7 @@ endif()
 if(NOT TARGET BasicRHI::BasicRHI)
 	FetchContent_Declare(BasicRHI
 		GIT_REPOSITORY https://github.com/panthuncia/BasicRHI.git
-		GIT_TAG 9c84092c7be519846ea3d9f5483d0ff716ce21e1
+		GIT_TAG c2679fa4512252c8b8b1dbc18d374d140bc253bd
 		EXCLUDE_FROM_ALL
 		SYSTEM)
 	FetchContent_MakeAvailable(BasicRHI)
