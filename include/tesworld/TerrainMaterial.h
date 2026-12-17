@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tesworld/CommunityShadersLighting.h"
 #include "tesworld/CommunityShadersPBR.h"
 #include "tesworld/Plugins.h"
 #include "tesworld/Stochastic.h"
@@ -127,6 +128,12 @@ namespace tesworld::texture
 		bool gaussian{ true };
 		std::uint32_t lutWidth{ 256 };
 		bool loadRmaos{ false };
+		// How colour textures' sRGB-marked samples are decoded (DecodeOptions::srgb, with a scale of 1): Linearize reads them as
+		// the GPU samples them.
+		SrgbColor colorSrgb{ SrgbColor::Keep };
+		// Community Shaders' lighting, to give each PBR layer the legacy diffuse its LOD shader shows the layer with
+		// (cs::LegacyDiffuse, with the layer's RMAOS, which is read for it); none keeps base colours as they are.
+		std::optional<cs::Lighting> communityShaders;
 		// Shared with other calls made with the same options, or none.
 		TerrainTextureCache* cache{ nullptr };
 	};

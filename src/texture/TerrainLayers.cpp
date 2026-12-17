@@ -5,6 +5,7 @@
 
 #include <map>
 #include <mutex>
+#include <tuple>
 
 
 namespace tesworld::texture
@@ -55,6 +56,7 @@ namespace tesworld::texture
 			std::string diffuse;
 			std::string normal;
 			std::string rmaos;
+			pbr::TextureSetData pbr;
 		};
 		std::vector<Paths> paths(a_terrain.layers.size());
 		std::map<std::string, Wanted> textures;
@@ -76,6 +78,7 @@ namespace tesworld::texture
 			if (const auto* set = a_pbr ? a_pbr->FindTextureSet(source.textureSetEditorID) : nullptr) {
 				layer.flags |= kTerrainLayerPbr;
 				layer.roughnessScale = set->roughnessScale;
+				paths[i].pbr = *set;
 				if (set->glintParameters.enabled) layer.flags |= kTerrainLayerGlint;
 				diffuse = pbr::PreferDerivedTexturePath(a_files, diffuse, pbr::DerivedTextureKind::BaseColor);
 				const auto derivedNormal = pbr::DerivedTexturePath(sourceDiffuse, pbr::DerivedTextureKind::Normal);
@@ -101,7 +104,7 @@ namespace tesworld::texture
 					textures.emplace(normal, Wanted{ .normal = true });
 				}
 			}
-			if (a_options.loadRmaos && (layer.flags & kTerrainLayerPbr) != 0 && !rmaos.empty() && !IsTerrainLodTexturePath(rmaos)) {
+			if ((a_options.loadRmaos || a_options.communityShaders) && (layer.flags & kTerrainLayerPbr) != 0 && !rmaos.empty() && !IsTerrainLodTexturePath(rmaos)) {
 				paths[i].rmaos = rmaos;
 				textures.emplace(rmaos, Wanted{});
 			}
@@ -132,7 +135,8 @@ namespace tesworld::texture
 				return;
 			}
 			std::string error;
-			auto chain = DecodeDds(*bytes, DecodeOptions{ .maxSize = a_options.maxTextureSize, .flipGreen = wanted.normal }, &error);
+			auto chain = DecodeDds(*bytes, DecodeOptions{ .maxSize = a_options.maxTextureSize, .flipGreen = wanted.normal, .srgb = wanted.normal ? SrgbColor::Keep : a_options.colorSrgb },
+				&error);
 			if (!chain) {
 				wanted.error = error;
 				store();
@@ -160,6 +164,41 @@ namespace tesworld::texture
 			take(paths[i].diffuse, layers[i].diffuse, &layers[i].diffuseStochastic);
 			take(paths[i].normal, layers[i].normal, &layers[i].normalStochastic);
 			take(paths[i].rmaos, layers[i].rmaos, nullptr);
+		}
+
+		// What Community Shaders' LOD shaders show a PBR layer as: each base colour, RMAOS and parameters once.
+		if (a_options.communityShaders) {
+			struct Legacy
+			{
+				std::shared_ptr<const MipChain> chain;
+				std::shared_ptr<const StochasticTexture> stochastic;
+			};
+			using Key = std::tuple<std::string, std::string, float, float>;
+			std::map<Key, Legacy> legacy;
+			const auto keyOf = [&](std::size_t a_layer) {
+				return Key{ paths[a_layer].diffuse, paths[a_layer].rmaos, paths[a_layer].pbr.roughnessScale, paths[a_layer].pbr.specularLevel };
+			};
+			for (std::size_t i = 0; i < layers.size(); ++i) {
+				if ((layers[i].flags & kTerrainLayerPbr) != 0 && layers[i].diffuse && layers[i].rmaos) legacy.emplace(keyOf(i), Legacy{});
+			}
+			std::vector<std::pair<const Key, Legacy>*> toMake;
+			for (auto& entry : legacy) toMake.push_back(&entry);
+			tesworld::jobs::ParallelForEach(toMake.begin(), toMake.end(), [&](std::pair<const Key, Legacy>* a_entry) {
+				TW_ZONE("terrain PBR layer");
+				const auto& [diffuse, rmaos, roughnessScale, specularLevel] = a_entry->first;
+				const auto& base = *textures.at(diffuse).chain;
+				const auto& rmaosChain = *textures.at(rmaos).chain;
+				auto chain = cs::LegacyDiffuse(base, &rmaosChain, cs::PbrParameters{ .roughnessScale = roughnessScale, .specularLevel = specularLevel }, *a_options.communityShaders);
+				if (a_options.stochastic && a_options.gaussian)
+					a_entry->second.stochastic = std::make_shared<const StochasticTexture>(BuildStochasticTexture(chain, StochasticMode::DecorrelatedColor, a_options.lutWidth));
+				a_entry->second.chain = std::make_shared<const MipChain>(std::move(chain));
+			});
+			for (std::size_t i = 0; i < layers.size(); ++i) {
+				if ((layers[i].flags & kTerrainLayerPbr) == 0 || !layers[i].diffuse || !layers[i].rmaos) continue;
+				const auto& made = legacy.at(keyOf(i));
+				layers[i].diffuse = made.chain;
+				layers[i].diffuseStochastic = made.stochastic;
+			}
 		}
 		return layers;
 	}

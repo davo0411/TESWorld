@@ -128,6 +128,7 @@ if(TESWORLD_WITH_TEXTURE)
 		src/texture/TerrainBake.cpp
 		src/texture/TextureEncoder.cpp
 		src/texture/CommunityShadersPBR.cpp
+		src/texture/CommunityShadersLighting.cpp
 	)
 	add_library(tesworld::texture ALIAS tesworld_texture)
 	target_link_libraries(tesworld_texture PUBLIC tesworld_core tesworld_vfs PRIVATE Microsoft::DirectXTex nlohmann_json::nlohmann_json TBB::tbb)
