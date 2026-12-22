@@ -74,17 +74,46 @@ namespace
 			auto [ids, amounts] = weights[vertex];
 			nif.SetShapeVertWeights("Glove", vertex, ids, amounts);
 		}
+		nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> parts;
+		nifly::BSDismemberSkinInstance::PartitionInfo hands;
+		hands.partID = 33;
+		parts.push_back(hands);
+		nif.SetShapePartitions(shape, parts, { 0 });
 		nif.UpdateSkinPartitions(shape);
+		auto worn = std::make_unique<nifly::NiStringExtraData>();
+		worn->name.get() = "Prn";
+		worn->stringData.get() = "SHIELD";
+		nif.AssignExtraData(nif.GetRootNode(), std::move(worn));
 		const auto bytes = Saved(nif);
 
 		std::string error;
-		const auto stored = ReadModel(bytes, &error), posed = ReadModel(bytes, &error, true);
+		const auto stored = ReadModel(bytes, &error), posed = ReadModel(bytes, &error, Skins::Posed);
 		assert(stored && stored->shapes.size() == 1 && stored->shapes[0].skinned && posed && posed->shapes.size() == 1);
 		const auto at = [](const Vec3& a_point, float x, float y, float z) { return Near(a_point.x, x, 0.02f) && Near(a_point.y, y, 0.02f) && Near(a_point.z, z, 0.02f); };
 		// Only asked for: LOD reads them as stored.
 		assert(at(stored->shapes[0].positions[0], 0, 0, 0) && at(stored->shapes[0].positions[1], 1, 0, 0) && at(stored->shapes[0].positions[2], 0, 1, 0));
 		assert(at(posed->shapes[0].positions[0], 0, 0, 50) && at(posed->shapes[0].positions[1], 21, 0, 40) && at(posed->shapes[0].positions[2], 10, 1, 45));
 		assert(Near(posed->shapes[0].normals[2].z, 1.0f, 0.02f));
+		assert(stored->nodes.empty() && posed->nodes.empty() && !stored->shapes[0].skin && !posed->shapes[0].skin);
+
+		// Kept, the shape is as it's stored, and says what its bones do: the same as posing it by them.
+		const auto kept = ReadModel(bytes, &error, Skins::Kept);
+		assert(kept && kept->shapes.size() == 1 && kept->shapes[0].skin && kept->nodes.size() == 3 && kept->wornOn == "SHIELD");
+		const auto& nodes = kept->nodes;
+		assert(nodes[0].parent == -1 && nodes[1].name == "Hip" && nodes[1].parent == 0 && nodes[2].name == "Hand" && nodes[2].parent == 1 && at(nodes[2].local.translation, 20, 0, 0));
+		const auto& skin = *kept->shapes[0].skin;
+		assert((skin.bones == std::vector{ 1, 2 }) && skin.toBone.size() == 2 && skin.weights.size() == 3 && (kept->shapes[0].bodyParts == std::vector<std::uint16_t>{ 33 }));
+		assert(at(kept->shapes[0].positions[1], 1, 0, 0));
+		const std::array toModel{ Transform{}, nodes[1].local, nodes[1].local * nodes[2].local };
+		for (std::size_t v = 0; v < 3; ++v) {
+			Vec3 point{};
+			for (std::size_t i = 0; i < Skin::kInfluences; ++i) {
+				const auto bone = skin.indices[v][i];
+				point = point + toModel[static_cast<std::size_t>(skin.bones[bone])].Apply(skin.toBone[bone].Apply(kept->shapes[0].positions[v])) * skin.weights[v][i];
+			}
+			const auto& same = posed->shapes[0].positions[v];
+			assert(at(point, same.x, same.y, same.z));
+		}
 	}
 
 	// A head part's positions are the shape's own, and the rest of its vertices are the skin partition's: a damaged file can

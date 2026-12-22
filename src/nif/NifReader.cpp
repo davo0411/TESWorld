@@ -9,6 +9,7 @@
 #include <spanstream>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <NifFile.hpp>
@@ -110,7 +111,7 @@ namespace tesworld::nif
 
 		// Goes through everything under a model's root, parents first. a_visit is given each object and where its parent stands
 		// in the model, and answers which of its children come next. A block is visited once, though a damaged file lists it
-		// again, even under itself: the work is bounded by the file's size.
+		// again, even under itself: the work is bounded by the file's size. It may ask for the parent as well.
 		template <class Visit>
 		class Traversal
 		{
@@ -130,7 +131,9 @@ namespace tesworld::nif
 				if (a_into == Into::None || a_depth > 64) return;
 				for (auto& child : a_node->childRefs) {
 					if (auto* object = _nif.GetHeader().GetBlock<nifly::NiAVObject>(child); object && _seen.insert(object).second) {
-						const auto into = _visit(object, a_toModel);
+						Into into;
+						if constexpr (std::is_invocable_v<Visit, nifly::NiAVObject*, const Transform&, nifly::NiNode*>) into = _visit(object, a_toModel, a_node);
+						else into = _visit(object, a_toModel);
 						if (auto* node = dynamic_cast<nifly::NiNode*>(object)) Children(node, a_toModel * FromNifly(node->GetTransformToParent()), into, a_depth + 1);
 					}
 					if (a_into == Into::First) return;
@@ -142,17 +145,78 @@ namespace tesworld::nif
 			std::unordered_set<const nifly::NiAVObject*> _seen;
 		};
 
-		using NodeTransforms = std::map<const nifly::NiObject*, Transform>;
-
-		// Where every node of the model stands, hidden ones too: a bone needn't be seen.
-		NodeTransforms PlaceNodes(nifly::NifFile& a_nif, nifly::NiNode* a_root)
+		// Where a node stands in the model, and its number among Model::nodes.
+		struct Placed
 		{
-			NodeTransforms nodes{ { a_root, Transform{} } };
-			Traversal(a_nif, [&](nifly::NiAVObject* a_object, const Transform& a_parentToModel) {
-				if (auto* node = dynamic_cast<nifly::NiNode*>(a_object)) nodes.emplace(node, a_parentToModel * FromNifly(node->GetTransformToParent()));
+			Transform toModel;
+			int number{ 0 };
+		};
+		using NodeTransforms = std::map<const nifly::NiObject*, Placed>;
+
+		// Every node of the model, hidden ones too: a bone needn't be seen.
+		NodeTransforms PlaceNodes(nifly::NifFile& a_nif, nifly::NiNode* a_root, std::vector<Node>& a_listed)
+		{
+			NodeTransforms nodes{ { a_root, {} } };
+			a_listed.push_back({ .name = a_root->name.get() });
+			Traversal(a_nif, [&](nifly::NiAVObject* a_object, const Transform& a_parentToModel, nifly::NiNode* a_parent) {
+				if (auto* node = dynamic_cast<nifly::NiNode*>(a_object)) {
+					const auto local = FromNifly(node->GetTransformToParent());
+					nodes.emplace(node, Placed{ a_parentToModel * local, static_cast<int>(a_listed.size()) });
+					a_listed.push_back({ node->name.get(), nodes.at(a_parent).number, local });
+				}
 				return Into::All;
 			}).Run(a_root);
 			return nodes;
+		}
+
+		// What hangs a shape on its bones: each vertex by those that hold the most of it.
+		std::optional<Skin> SkinOf(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const NodeTransforms& a_nodes, std::size_t a_vertices)
+		{
+			auto& header = a_nif.GetHeader();
+			auto* from = header.GetBlock<nifly::NiBoneContainer>(a_shape->SkinInstanceRef());
+			if (!from) return std::nullopt;
+			Skin skin;
+			skin.indices.resize(a_vertices);
+			skin.weights.resize(a_vertices);
+			const auto hold = [&](std::size_t a_vertex, std::size_t a_bone, float a_weight) {
+				if (a_vertex >= a_vertices || !(a_weight > 0.0f) || !(a_weight <= 1e6f)) return;
+				auto& weights = skin.weights[a_vertex];
+				const auto least = std::ranges::min_element(weights);
+				if (*least >= a_weight) return;
+				*least = a_weight;
+				skin.indices[a_vertex][static_cast<std::size_t>(least - weights.begin())] = static_cast<std::uint16_t>(a_bone);
+			};
+			// A bone without its transform holds nothing.
+			std::vector<bool> holds;
+			for (auto& ref : from->boneRefs) {
+				if (skin.bones.size() > 0xFFFF) break;
+				const auto bone = skin.bones.size();
+				const auto node = a_nodes.find(ref.IsEmpty() ? nullptr : header.GetBlock<nifly::NiObject>(ref.index));
+				nifly::MatTransform toBone;
+				holds.push_back(a_nif.GetShapeTransformSkinToBone(a_shape, static_cast<std::uint32_t>(bone), toBone));
+				skin.bones.push_back(node == a_nodes.end() ? -1 : node->second.number);
+				skin.toBone.push_back(FromNifly(toBone));
+			}
+			if (const auto* triangles = dynamic_cast<const nifly::BSTriShape*>(a_shape)) {
+				for (std::size_t v = 0; v < std::min(a_vertices, triangles->vertData.size()); ++v) {
+					const auto& vertex = triangles->vertData[v];
+					for (std::size_t i = 0; i < Skin::kInfluences; ++i) {
+						if (const std::size_t bone = vertex.weightBones[i]; bone < holds.size() && holds[bone]) hold(v, bone, vertex.weights[i]);
+					}
+				}
+			} else {
+				std::unordered_map<std::uint16_t, float> weights;
+				for (std::size_t bone = 0; bone < holds.size(); ++bone) {
+					if (!holds[bone]) continue;
+					a_nif.GetShapeBoneWeights(a_shape, static_cast<std::uint32_t>(bone), weights);
+					for (const auto& [vertex, weight] : weights) hold(vertex, bone, weight);
+				}
+			}
+			for (auto& weights : skin.weights) {
+				const auto all = weights[0] + weights[1] + weights[2] + weights[3];
+				if (all > 0.0f) for (auto& weight : weights) weight /= all;
+			}
+			return skin;
 		}
 
 		// Moves a skinned shape from its own space to the model's: each vertex by its bones, as they stand in the file.
@@ -175,7 +239,7 @@ namespace tesworld::nif
 				nifly::MatTransform toBone;
 				std::unordered_map<std::uint16_t, float> weights;
 				if (node == a_nodes.end() || !a_nif.GetShapeTransformSkinToBone(a_shape, bone, toBone) || a_nif.GetShapeBoneWeights(a_shape, bone, weights) == 0) continue;
-				const auto transform = node->second * FromNifly(toBone);
+				const auto transform = node->second.toModel * FromNifly(toBone);
 				for (const auto& [vertex, weight] : weights) {
 					if (vertex >= posed.size()) continue;
 					auto& p = posed[vertex];
@@ -196,8 +260,8 @@ namespace tesworld::nif
 			}
 		}
 
-		// a_nodes: where the model's nodes are, to pose skinned shapes by; null to leave them as stored.
-		void ReadShape(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const Transform& a_toModel, Model& a_model, const NodeTransforms* a_nodes)
+		// a_nodes: where the model's nodes are, to pose skinned shapes by, or to say what they hang on.
+		void ReadShape(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const Transform& a_toModel, Model& a_model, const NodeTransforms& a_nodes, Skins a_skins)
 		{
 			std::vector<nifly::Vector3> positions;
 			std::vector<nifly::Triangle> triangles;
@@ -254,6 +318,11 @@ namespace tesworld::nif
 					std::fill(segmentOf.begin() + static_cast<std::ptrdiff_t>(first), segmentOf.begin() + static_cast<std::ptrdiff_t>(last), static_cast<std::uint32_t>(s));
 				}
 			}
+			nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> parts;
+			std::vector<int> partOf;
+			if (a_skins == Skins::Kept && shape.skinned && a_nif.GetHeader().GetBlock<nifly::BSDismemberSkinInstance>(a_shape->SkinInstanceRef())) {
+				if (!a_nif.GetShapePartitions(a_shape, parts, partOf) || partOf.size() != triangles.size()) partOf.clear();
+			}
 			for (std::size_t t = 0; t < triangles.size(); ++t) {
 				const auto& triangle = triangles[t];
 				if (triangle.p1 >= count || triangle.p2 >= count || triangle.p3 >= count ||
@@ -262,16 +331,18 @@ namespace tesworld::nif
 				}
 				shape.indices.insert(shape.indices.end(), { triangle.p1, triangle.p2, triangle.p3 });
 				if (!segmentOf.empty()) shape.segments.push_back(segmentOf[t]);
+				if (!partOf.empty()) shape.bodyParts.push_back(partOf[t] >= 0 && static_cast<std::uint32_t>(partOf[t]) < parts.size() ? parts[static_cast<std::uint32_t>(partOf[t])].partID : std::uint16_t{ 0 });
 			}
 			if (shape.indices.empty()) {
 				++a_model.skippedShapes;
 				return;
 			}
-			if (shape.skinned && a_nodes) Pose(a_nif, a_shape, *a_nodes, shape);
+			if (shape.skinned && a_skins == Skins::Posed) Pose(a_nif, a_shape, a_nodes, shape);
+			if (shape.skinned && a_skins == Skins::Kept) shape.skin = SkinOf(a_nif, a_shape, a_nodes, shape.positions.size());
 			a_model.shapes.push_back(std::move(shape));
 		}
 
-		void ReadShapes(nifly::NifFile& a_nif, nifly::NiNode* a_root, Model& a_model, const NodeTransforms* a_nodes)
+		void ReadShapes(nifly::NifFile& a_nif, nifly::NiNode* a_root, Model& a_model, const NodeTransforms& a_nodes, Skins a_skins)
 		{
 			Traversal(a_nif, [&](nifly::NiAVObject* a_object, const Transform& a_parentToModel) {
 				auto* shape = dynamic_cast<nifly::NiShape*>(a_object);
@@ -281,7 +352,7 @@ namespace tesworld::nif
 					return Into::None;
 				}
 				if (shape) {
-					ReadShape(a_nif, shape, a_parentToModel, a_model, a_nodes);
+					ReadShape(a_nif, shape, a_parentToModel, a_model, a_nodes, a_skins);
 					return Into::None;
 				}
 				// A switch node shows one child at a time; LOD takes the first.
@@ -377,7 +448,7 @@ namespace tesworld::nif
 		}
 	}
 
-	std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error, bool a_posed)
+	std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error, Skins a_skins)
 	{
 		try {
 			std::ispanstream stream(std::span<const char>(reinterpret_cast<const char*>(a_bytes.data()), a_bytes.size()));
@@ -388,8 +459,13 @@ namespace tesworld::nif
 			}
 			Model model;
 			if (auto* root = nif.GetRootNode()) {
-				const auto nodes = a_posed ? PlaceNodes(nif, root) : NodeTransforms{};
-				ReadShapes(nif, root, model, a_posed ? &nodes : nullptr);
+				const auto nodes = a_skins != Skins::Stored ? PlaceNodes(nif, root, model.nodes) : NodeTransforms{};
+				if (a_skins != Skins::Kept) model.nodes.clear();
+				ReadShapes(nif, root, model, nodes, a_skins);
+				for (auto& extra : root->extraDataRefs) {
+					const auto* text = a_skins == Skins::Kept ? nif.GetHeader().GetBlock<nifly::NiStringExtraData>(extra) : nullptr;
+					if (text && text->name.get() == "Prn") model.wornOn = text->stringData.get();
+				}
 			}
 			return model;
 		} catch (const std::exception& ex) {

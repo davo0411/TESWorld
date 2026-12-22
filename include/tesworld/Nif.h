@@ -80,6 +80,16 @@ namespace tesworld::nif
 		[[nodiscard]] bool TreeAnim() const { return (flags2 & (1u << 29)) != 0; }
 	};
 
+	// How a skinned shape hangs on bones: in its own space, each of which a bone's transform takes to the model by way of toBone.
+	struct Skin
+	{
+		static constexpr std::size_t kInfluences = 4;
+		std::vector<int> bones;          // of the model's nodes; -1 for one the file doesn't have
+		std::vector<Transform> toBone;   // one for each bone
+		std::vector<std::array<std::uint16_t, kInfluences>> indices;  // one for each vertex: which bones, and how much of each
+		std::vector<std::array<float, kInfluences>> weights;          // together 1, or all 0 for a vertex on none
+	};
+
 	// A shape's geometry in model space (every node transform above it applied).
 	struct Shape
 	{
@@ -94,21 +104,41 @@ namespace tesworld::nif
 		std::vector<std::uint32_t> indices;
 		// The segment each triangle is in, of a shape divided into them; object LOD's are the cells of its block.
 		std::vector<std::uint32_t> segments;
+		// The part of the body each triangle is of (a dismemberment partition's), of a skinned shape divided into them.
+		std::vector<std::uint16_t> bodyParts;
 		Shader shader;
 		bool skinned{ false };
+		std::optional<Skin> skin;  // Skins::Kept
+	};
+
+	// A node of a model, where its parent has it.
+	struct Node
+	{
+		std::string name;
+		int parent{ -1 };  // one before it; -1 for the root, whose own transform isn't applied
+		Transform local;
 	};
 
 	struct Model
 	{
 		std::vector<Shape> shapes;
+		// Skins::Kept only: all of its nodes, hidden ones too, and the node of a skeleton it says it's worn on ("Prn").
+		std::vector<Node> nodes;
+		std::string wornOn;
 		// Shapes left out: hidden, collision, editor markers, particles, or geometry nifly can't read.
 		std::uint32_t skippedShapes{ 0 };
 	};
 
-	// Skinned shapes' vertices are in a space of each shape's own. a_posed puts them where the model's own bones hold them,
-	// so an outfit's parts are together; without it they're as stored. A block is read once, however often a damaged file
-	// lists it.
-	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr, bool a_posed = false);
+	// Skinned shapes' vertices are in a space of each shape's own.
+	enum class Skins
+	{
+		Stored,  // as they are
+		Posed,   // where the model's own bones hold them, so an outfit's parts are together
+		Kept,    // as they are, with what hangs them on bones, for a skeleton of another file
+	};
+
+	// A block is read once, however often a damaged file lists it.
+	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr, Skins a_skins = Skins::Stored);
 
 	// What a model collides as, in model space and the game's units: each of its Havok shapes as triangles, a round one as a
 	// coarse one. A convex radius isn't added.
