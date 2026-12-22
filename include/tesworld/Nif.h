@@ -91,6 +91,8 @@ namespace tesworld::nif
 		std::vector<Vec2> uvs;
 		std::vector<Vec4> colors;
 		std::vector<std::uint32_t> indices;
+		// The segment each triangle is in, of a shape divided into them; object LOD's are the cells of its block.
+		std::vector<std::uint32_t> segments;
 		Shader shader;
 		bool skinned{ false };
 	};

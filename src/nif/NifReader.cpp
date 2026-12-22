@@ -244,12 +244,24 @@ namespace tesworld::nif
 
 			shape.indices.reserve(triangles.size() * 3);
 			const auto count = static_cast<std::uint32_t>(positions.size());
-			for (const auto& triangle : triangles) {
+			std::vector<std::uint32_t> segmentOf;
+			if (const auto* divided = dynamic_cast<const nifly::BSSubIndexTriShape*>(a_shape)) {
+				const auto segments = divided->GetSegments();
+				if (!segments.empty()) segmentOf.resize(triangles.size());
+				for (std::size_t s = 0; s < segments.size(); ++s) {
+					const auto first = std::min<std::size_t>(segments[s].index / 3, segmentOf.size());
+					const auto last = std::min<std::size_t>(first + segments[s].numTris, segmentOf.size());
+					std::fill(segmentOf.begin() + static_cast<std::ptrdiff_t>(first), segmentOf.begin() + static_cast<std::ptrdiff_t>(last), static_cast<std::uint32_t>(s));
+				}
+			}
+			for (std::size_t t = 0; t < triangles.size(); ++t) {
+				const auto& triangle = triangles[t];
 				if (triangle.p1 >= count || triangle.p2 >= count || triangle.p3 >= count ||
 					triangle.p1 == triangle.p2 || triangle.p2 == triangle.p3 || triangle.p1 == triangle.p3) {
 					continue;
 				}
 				shape.indices.insert(shape.indices.end(), { triangle.p1, triangle.p2, triangle.p3 });
+				if (!segmentOf.empty()) shape.segments.push_back(segmentOf[t]);
 			}
 			if (shape.indices.empty()) {
 				++a_model.skippedShapes;
