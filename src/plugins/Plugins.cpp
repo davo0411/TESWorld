@@ -2180,17 +2180,24 @@ namespace tesworld
 
 		std::vector<LoadOrderEntry> result;
 		std::unordered_map<std::string, std::uint8_t> added;
+		// The folder's plugins by lower-case name: the game ignores case, but the file system may not.
+		std::unordered_map<std::string, std::filesystem::path> present;
+		std::error_code unreadable;
+		for (std::filesystem::directory_iterator it(_dataPath, unreadable), end; !unreadable && it != end; it.increment(unreadable)) {
+			const auto name = LowerAscii(platform::PathToUtf8(it->path().filename()));
+			if (IsPluginExtension(name)) present.emplace(name, it->path());
+		}
 		const auto appendIfPresent = [&](std::string_view a_pluginName) {
 			const auto key = LowerAscii(a_pluginName);
 			if (!IsPluginExtension(key) || added.contains(key)) {
 				return;
 			}
-			const auto path = _dataPath / key;
-			if (!std::filesystem::exists(path)) {
+			const auto found = present.find(key);
+			if (found == present.end()) {
 				return;
 			}
 			result.push_back(LoadOrderEntry{
-				.path = path,
+				.path = found->second,
 				.pluginName = key,
 			});
 			added.emplace(key, 0);
