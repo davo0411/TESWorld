@@ -156,11 +156,15 @@ if(TESWORLD_WITH_ATLAS)
 endif()
 
 if(TESWORLD_WITH_NIF)
-	# nifly from upstream at a pinned commit; vcpkg's port is years behind.
+	# nifly from upstream at a pinned commit; vcpkg's port is years behind. The patches' hash is in the command, so that a
+	# checkout made before they changed is patched again: CMake runs the step only when its command differs.
+	set(TESWORLD_NIFLY_PATCHES "${CMAKE_CURRENT_LIST_DIR}/cmake/PatchNifly.cmake")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TESWORLD_NIFLY_PATCHES}")
+	file(SHA256 "${TESWORLD_NIFLY_PATCHES}" TESWORLD_NIFLY_PATCHES_HASH)
 	FetchContent_Declare(nifly
 		GIT_REPOSITORY https://github.com/ousnius/nifly.git
 		GIT_TAG cca0a770094bb962fb28ea1fec5ea903e68fda8e
-		PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/cmake/PatchNifly.cmake"
+		PATCH_COMMAND "${CMAKE_COMMAND}" "-DPATCHES=${TESWORLD_NIFLY_PATCHES_HASH}" -P "${TESWORLD_NIFLY_PATCHES}"
 		EXCLUDE_FROM_ALL
 		SYSTEM)
 	set(BUILD_TESTING_SAVED ${BUILD_TESTING})

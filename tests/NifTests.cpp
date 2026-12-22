@@ -7,7 +7,9 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <iostream>
+#include <memory>
 #include <sstream>
 
 #include <NifFile.hpp>
@@ -83,6 +85,53 @@ namespace
 		assert(Near(posed->shapes[0].normals[2].z, 1.0f, 0.02f));
 	}
 
+	// A head part's positions are the shape's own, and the rest of its vertices are the skin partition's: a damaged file can
+	// have more of these than of those.
+	void TestHeadPart()
+	{
+		nifly::NifFile nif;
+		nif.Create(nifly::NiVersion::getSSE());
+		const std::vector<nifly::Vector3> positions{ { 11, 5, 7 }, { 12, 5, 7 }, { 11, 6, 7 } };
+		const std::vector<nifly::Vector2> uvs(3);
+		const std::vector<nifly::Triangle> triangles{ { 0, 1, 2 } };
+		auto& header = nif.GetHeader();
+		auto head = std::make_unique<nifly::BSDynamicTriShape>();
+		head->Create(header.GetVersion(), &positions, &triangles, &uvs);
+		head->name.get() = "Hair";
+		auto* shape = head.get();
+		header.ReplaceBlock(nif.GetBlockID(nif.CreateShapeFromData("Hair", &positions, &triangles, &uvs)), std::move(head));
+		nif.CreateSkinning(shape);
+		auto bytes = Saved(nif);
+
+		std::string error;
+		const auto whole = ReadModel(bytes, &error);
+		assert(whole && whole->shapes.size() == 1 && whole->shapes[0].positions.size() == 3);
+		assert(Near(whole->shapes[0].positions[1].x, 12.0f) && Near(whole->shapes[0].positions[2].y, 6.0f));
+
+		// The positions in the file: their size, then four numbers for each vertex. The shape's count is before that, and before
+		// two numbers that are 0.
+		const std::uint32_t size = 3 * 16;
+		const std::array<float, 3> first{ 11, 5, 7 };
+		std::vector<std::uint8_t> written(sizeof(size) + sizeof(first));
+		std::memcpy(written.data(), &size, sizeof(size));
+		std::memcpy(written.data() + sizeof(size), first.data(), sizeof(first));
+		const auto found = std::ranges::search(bytes, written);
+		assert(!found.empty());
+		const auto at = static_cast<std::size_t>(found.begin() - bytes.begin());
+		std::uint16_t count = 0;
+		std::memcpy(&count, bytes.data() + at - 10, sizeof(count));
+		assert(count == 3);
+		// One fewer, and the file without it.
+		const std::uint16_t fewer = 2;
+		const std::uint32_t smaller = 2 * 16;
+		std::memcpy(bytes.data() + at - 10, &fewer, sizeof(fewer));
+		std::memcpy(bytes.data() + at, &smaller, sizeof(smaller));
+		const auto last = bytes.begin() + static_cast<std::ptrdiff_t>(at + sizeof(size) + smaller);
+		bytes.erase(last, last + 16);
+		const auto damaged = ReadModel(bytes, &error);
+		assert(damaged && damaged->shapes.empty() && damaged->skippedShapes == 1);
+	}
+
 	void TestEffect()
 	{
 		nifly::NifFile nif;
@@ -116,6 +165,7 @@ namespace
 int main()
 {
 	TestPosing();
+	TestHeadPart();
 	TestEffect();
 
 	// A block like an object LOD BTO: a node placed at the quad, a multibound node holding a segmented shape.

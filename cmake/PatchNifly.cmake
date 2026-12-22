@@ -8,6 +8,10 @@
 # Reading a NIF trims its texture paths with regular expressions compiled again for every path, and parses its version
 # with one compiled for every file: millions of allocations in a LOD run, and most of the time a model takes to read.
 # They're compiled once instead, as constants (a const std::regex is safe to use from many threads), the same matching.
+#
+# A head part (BSDynamicTriShape) has its positions in the shape and the rest of each vertex in its skin partition, each with
+# a count of its own. PrepareData takes the partition's and reads as many positions, past the end of the list when the file
+# has fewer. Such a shape is left without vertices, as one whose geometry can't be read.
 
 # Replaces a_before with a_after in a_file, or a_earlier (an earlier form of the patch) with a_after; nothing if a_after
 # is there already.
@@ -148,4 +152,15 @@ nifly_patch("src/NifFile.cpp" [=[void NifFile::TrimTexturePaths() {
 ]=] "")
 nifly_patch("src/BasicTypes.cpp" [=[		std::regex reg("25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]");
 ]=] [=[		static const std::regex reg("25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]");
+]=] "")
+nifly_patch("src/NifFile.cpp" [=[			auto dynamicShape = dynamic_cast<BSDynamicTriShape*>(bsTriShape);
+			if (dynamicShape) {
+				for (uint16_t i = 0; i < dynamicShape->GetNumVertices(); i++) {
+]=] [=[			auto dynamicShape = dynamic_cast<BSDynamicTriShape*>(bsTriShape);
+			if (dynamicShape && dynamicShape->dynamicData.size() < dynamicShape->GetNumVertices()) {
+				dynamicShape->SetVertices(false);
+				dynamicShape->SetTriangles({});
+			}
+			else if (dynamicShape) {
+				for (uint16_t i = 0; i < dynamicShape->GetNumVertices(); i++) {
 ]=] "")

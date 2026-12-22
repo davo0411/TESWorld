@@ -103,7 +103,8 @@ namespace tesworld::nif
 	};
 
 	// Skinned shapes' vertices are in a space of each shape's own. a_posed puts them where the model's own bones hold them,
-	// so an outfit's parts are together; without it they're as stored.
+	// so an outfit's parts are together; without it they're as stored. A block is read once, however often a damaged file
+	// lists it.
 	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr, bool a_posed = false);
 
 	// Raw-file observations, including blocks not represented by the static triangle reader. No export or mutation.
