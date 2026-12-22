@@ -203,9 +203,10 @@ namespace tesworld::texture
 			bool Pump() override
 			{
 				auto& waiting = _queue.Waiting();
-				if (waiting.empty()) return false;
+				const bool dropped = DropCancelled(waiting);
+				if (waiting.empty()) return dropped;
 				auto* frame = _queue.AcquireFrame();
-				if (!frame) return false;
+				if (!frame) return dropped;
 				TakeFrame(*frame, waiting);
 				Record(*frame);
 				return true;
@@ -214,6 +215,17 @@ namespace tesworld::texture
 			void Fail(const std::string& a_reason) override { _queue.Fail(a_reason); }
 
 		private:
+			// Calls back the bakes cancelled before their frame, in a task each; true when there were any.
+			bool DropCancelled(std::deque<Job>& a_waiting)
+			{
+				return std::erase_if(a_waiting, [&](Job& a_job) {
+					const auto* cancel = a_job.request.cancel;
+					if (!cancel || !cancel->load(std::memory_order_relaxed)) return false;
+					_queue.Run([this, job = std::move(a_job)] { Finish(job, TerrainBakeResult{ .error = "cancelled" }); });
+					return true;
+				}) != 0;
+			}
+
 			void Reserve(std::size_t a_bytes)
 			{
 				_resident += a_bytes;
@@ -477,6 +489,7 @@ namespace tesworld::texture
 				for (auto& placed : a_frame.placed) {
 					auto diffuseBytes = ImagePrograms::Read(a_frame.buffers, placed.diffuse);
 					auto normalBytes = ImagePrograms::Read(a_frame.buffers, placed.normal);
+					const auto held = diffuseBytes.size() + normalBytes.size();
 					_queue.Run([this, job = std::move(placed.job), diffuse = std::move(placed.diffuse), normal = std::move(placed.normal),
 									   diffuseBytes = std::move(diffuseBytes), normalBytes = std::move(normalBytes)] {
 						TW_ZONE("GPU terrain DDS");
@@ -487,7 +500,7 @@ namespace tesworld::texture
 						result.diffuseDds = std::move(encodedDiffuse.dds);
 						result.normalDds = std::move(encodedNormal.dds);
 						Finish(job, std::move(result));
-					});
+					}, held);
 				}
 				a_frame.placed.clear();
 				a_frame.busy = false;

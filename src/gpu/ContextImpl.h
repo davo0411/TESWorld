@@ -147,6 +147,10 @@ namespace tesworld::gpu::detail
 		void Run(const std::function<void()>& a_task);
 		// Has the render thread pump its clients.
 		void Wake();
+		// The bytes of finished jobs whose callbacks haven't returned, over every client (ClientQueue::Run). Past the limit no
+		// client starts a frame: what writes them out, a slow disk say, would otherwise have them pile up in memory.
+		static constexpr std::size_t kMaxFinishing = std::size_t{ 1 } << 30;
+		std::atomic<std::size_t> finishing{ 0 };
 		void AddClient(Client& a_client);
 		void RemoveClient(Client& a_client);
 

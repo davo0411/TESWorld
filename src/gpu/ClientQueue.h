@@ -63,17 +63,21 @@ namespace tesworld::gpu::detail
 			}
 		}
 
-		// Runs a_task as a TBB task in the client's arena, which the queue waits for.
+		// Runs a_task as a TBB task in the client's arena, which the queue waits for. a_bytes: what it holds until it's done.
 		template <class Task>
-		void Run(Task&& a_task)
+		void Run(Task&& a_task, std::size_t a_bytes = 0)
 		{
 			if (_runInline) {
 				a_task();
 				return;
 			}
 			_tasks.fetch_add(1, std::memory_order_acq_rel);
-			_arena.enqueue([this, task = std::forward<Task>(a_task)] {
+			_gpu.finishing.fetch_add(a_bytes, std::memory_order_acq_rel);
+			_arena.enqueue([this, a_bytes, task = std::forward<Task>(a_task)] {
 				task();
+				// The render thread may be waiting for room.
+				const auto before = _gpu.finishing.fetch_sub(a_bytes, std::memory_order_acq_rel);
+				if (before >= ContextImpl::kMaxFinishing && before - a_bytes < ContextImpl::kMaxFinishing) _gpu.Wake();
 				if (_tasks.fetch_sub(1, std::memory_order_acq_rel) == 1) _tasks.notify_all();
 			});
 		}
@@ -124,9 +128,11 @@ namespace tesworld::gpu::detail
 			return _waiting;
 		}
 
-		// A frame set not in flight, or none while every set is.
+		// A frame set not in flight, or none while every set is or too much of what's finished is still held. An inline client's
+		// callers block the threads that would let go of it, so it isn't held up.
 		Frame* AcquireFrame()
 		{
+			if (!_runInline && _gpu.finishing.load(std::memory_order_acquire) >= ContextImpl::kMaxFinishing) return nullptr;
 			for (auto& frame : _frames) {
 				if (!frame->busy) return frame.get();
 			}

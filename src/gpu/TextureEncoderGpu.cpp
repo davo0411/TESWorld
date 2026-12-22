@@ -204,11 +204,12 @@ namespace tesworld::texture
 						continue;
 					}
 					auto bytes = ImagePrograms::Read(a_frame.buffers, placed.image);
+					const auto held = bytes.size();
 					// The chain was only kept for the CPU, had the GPU failed.
 					_queue.Run([this, done = std::move(placed.job.done), image = std::move(placed.image), bytes = std::move(bytes)] {
 						done(gpu::detail::Wrap(image, bytes));
 						_queue.Finished();
-					});
+					}, held);
 				}
 				a_frame.placed.clear();
 				a_frame.busy = false;

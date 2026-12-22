@@ -4,6 +4,7 @@
 #include "tesworld/TerrainMaterial.h"
 #include "tesworld/Texture.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -37,6 +38,8 @@ namespace tesworld::texture
 		std::uint32_t material{ 0 };
 		Format diffuseFormat{ Format::BC7 };
 		Format normalFormat{ Format::BC7 };
+		// Set, a bake still waiting for the GPU calls back at once, with an error.
+		const std::atomic<bool>* cancel{ nullptr };
 	};
 
 	struct TerrainBakeResult
