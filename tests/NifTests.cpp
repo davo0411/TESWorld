@@ -9,10 +9,12 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 
 #include <NifFile.hpp>
+#include <bhk.hpp>
 
 using namespace tesworld;
 using namespace tesworld::nif;
@@ -160,10 +162,115 @@ namespace
 		assert(Near(shader.effectColor.x, 0.1f) && Near(shader.effectColor.w, 0.4f) && Near(shader.effectColorScale, 2.5f));
 		assert(Near(shader.effectFalloff.x, 0.9f) && Near(shader.effectFalloff.y, 0.3f) && Near(shader.effectFalloff.z, 1.0f) && Near(shader.effectFalloff.w, 0.25f));
 	}
+
+	// Havok shapes under a node that stands somewhere, as triangles in the game's units.
+	void TestCollision()
+	{
+		constexpr float kHavok = 69.99125f;
+		nifly::NifFile nif;
+		nif.Create(nifly::NiVersion::getSSE());
+		auto& header = nif.GetHeader();
+		const auto body = [&](const char* a_name, nifly::Vector3 a_at, auto a_body, std::unique_ptr<nifly::bhkShape> a_shape, std::uint8_t a_layer) {
+			nifly::MatTransform stands;
+			stands.translation = a_at;
+			auto* node = nif.AddNode(a_name, stands);
+			a_body->shapeRef.index = header.AddBlock(std::move(a_shape));
+			a_body->collisionFilter.layer = a_layer;
+			auto object = std::make_unique<nifly::bhkCollisionObject>();
+			object->bodyRef.index = header.AddBlock(std::move(a_body));
+			node->collisionRef.index = header.AddBlock(std::move(object));
+		};
+		const auto bounds = [](const CollisionShape& a_shape) {
+			Vec3 low = a_shape.positions.front(), high = low;
+			for (const auto& p : a_shape.positions) {
+				low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+				high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+			}
+			return std::pair{ low, high };
+		};
+
+		// A box, moved by its body; the other kind of body says a place too, which doesn't count.
+		auto box = std::make_unique<nifly::bhkBoxShape>();
+		box->dimensions = { 1, 2, 3 };
+		auto moved = std::make_unique<nifly::bhkRigidBodyT>();
+		moved->translation = { 1, 0, 0, 0 };
+		moved->rotation.z = moved->rotation.w = std::sqrt(0.5f);  // a quarter turn: its x is along y
+		body("Box", { 100, 0, 0 }, std::move(moved), std::move(box), 1);
+		auto ball = std::make_unique<nifly::bhkSphereShape>();
+		ball->radius = 2;
+		auto still = std::make_unique<nifly::bhkRigidBody>();
+		still->translation = { 50, 0, 0, 0 };
+		body("Ball", { 0, 0, 0 }, std::move(still), std::move(ball), 4);
+
+		// A compressed mesh: one big triangle, and a chunk of one strip of two and one triangle by itself.
+		auto data = std::make_unique<nifly::bhkCompressedMeshShapeData>();
+		data->bigVerts.resize(3);
+		data->bigVerts[1].x = 1;
+		data->bigVerts[2].y = 1;
+		data->bigTris.resize(1);
+		data->bigTris[0].triangle2 = 1;
+		data->bigTris[0].triangle3 = 2;
+		data->transforms.resize(1);
+		data->transforms[0].translation.z = 1;
+		data->transforms[0].rotation.w = 1;
+		data->chunks.resize(1);
+		auto& chunk = data->chunks[0];
+		chunk.translation.x = 2;
+		const std::uint16_t verts[]{ 0, 0, 0, 1000, 0, 0, 0, 1000, 0, 1000, 1000, 0 }, indices[]{ 0, 1, 2, 3, 0, 1, 3 };
+		chunk.verts.resize(12);
+		for (std::uint32_t i = 0; i < 12; ++i) chunk.verts[i] = verts[i];
+		chunk.indices.resize(7);
+		for (std::uint32_t i = 0; i < 7; ++i) chunk.indices[i] = indices[i];
+		chunk.strips.resize(1);
+		chunk.strips[0] = 4;
+		auto compressed = std::make_unique<nifly::bhkCompressedMeshShape>();
+		compressed->dataRef.index = header.AddBlock(std::move(data));
+		auto tree = std::make_unique<nifly::bhkMoppBvTreeShape>();
+		tree->shapeRef.index = header.AddBlock(std::move(compressed));
+		body("Mesh", { 0, 0, 0 }, std::make_unique<nifly::bhkRigidBody>(), std::move(tree), 1);
+		body("Plane", { 0, 0, 0 }, std::make_unique<nifly::bhkRigidBody>(), std::make_unique<nifly::bhkPlaneShape>(), 1);
+
+		std::string error;
+		const auto read = ReadCollision(Saved(nif), &error);
+		assert(read && error.empty());
+		assert(read->shapes.size() == 3 && (read->left == std::map<std::string, std::uint32_t>{ { "bhkPlaneShape", 1 } }));
+		const auto find = [&](const char* a_type) { return *std::ranges::find(read->shapes, a_type, &CollisionShape::type); };
+		const auto boxed = find("bhkBoxShape");
+		const auto [low, high] = bounds(boxed);
+		assert(boxed.layer == 1 && boxed.indices.size() == 36);
+		assert(Near(low.x, 100 + kHavok * (1 - 2), 0.05f) && Near(high.x, 100 + kHavok * 3, 0.05f) && Near(low.y, -kHavok, 0.05f) && Near(high.z, kHavok * 3, 0.05f));
+		const auto round = find("bhkSphereShape");
+		const auto [bottom, top] = bounds(round);
+		assert(round.layer == 4 && Near(bottom.z, -2 * kHavok, 0.05f) && Near(top.z, 2 * kHavok, 0.05f) && Near(top.x, 2 * kHavok, 0.05f));
+		const auto mesh = find("bhkCompressedMeshShape");
+		const auto [least, most] = bounds(mesh);
+		assert(mesh.indices.size() == 4 * 3 && Near(least.x, 0) && Near(most.x, 3 * kHavok, 0.05f) && Near(most.z, kHavok, 0.05f));
+		assert(!ReadCollision(std::vector<std::uint8_t>{ 1, 2, 3 }));
+
+		// A damaged file's list has itself twice: each time around would double what there is to read.
+		nifly::NifFile damaged;
+		damaged.Create(nifly::NiVersion::getSSE());
+		auto endless = std::make_unique<nifly::bhkListShape>();
+		auto* list = endless.get();
+		const auto self = damaged.GetHeader().AddBlock(std::move(endless));
+		for (int i = 0; i < 2; ++i) list->subShapeRefs.AddBlockRef(self);
+		auto held = std::make_unique<nifly::bhkRigidBody>();
+		held->shapeRef.index = self;
+		auto object = std::make_unique<nifly::bhkCollisionObject>();
+		object->bodyRef.index = damaged.GetHeader().AddBlock(std::move(held));
+		damaged.AddNode("Endless", {})->collisionRef.index = damaged.GetHeader().AddBlock(std::move(object));
+		// Not sorted: nifly would follow the list for ever.
+		std::ostringstream output(std::ios::binary);
+		assert(damaged.Save(output, { .optimize = false, .sortBlocks = false }) == 0);
+		const auto text = output.str();
+		const auto ended = ReadCollision(std::vector<std::uint8_t>(text.begin(), text.end()));
+		assert(ended && ended->shapes.empty() && ended->left.contains("too many shapes"));
+	}
 }
 
 int main()
 {
+	TestCollision();
 	TestPosing();
 	TestHeadPart();
 	TestEffect();

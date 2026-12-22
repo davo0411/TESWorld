@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -108,6 +109,22 @@ namespace tesworld::nif
 	// so an outfit's parts are together; without it they're as stored. A block is read once, however often a damaged file
 	// lists it.
 	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr, bool a_posed = false);
+
+	// What a model collides as, in model space and the game's units: each of its Havok shapes as triangles, a round one as a
+	// coarse one. A convex radius isn't added.
+	struct CollisionShape
+	{
+		std::string type;         // the block's
+		std::uint8_t layer{ 0 };  // the body's collision layer: 1 static, 2 animated static, 4 clutter...
+		std::vector<Vec3> positions;
+		std::vector<std::uint32_t> indices;
+	};
+	struct Collision
+	{
+		std::vector<CollisionShape> shapes;
+		std::map<std::string, std::uint32_t> left;  // shapes of a kind this doesn't read, or that say nothing
+	};
+	[[nodiscard]] std::optional<Collision> ReadCollision(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr);
 
 	// Raw-file observations, including blocks not represented by the static triangle reader. No export or mutation.
 	struct InspectedBlock

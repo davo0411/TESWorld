@@ -173,6 +173,7 @@ if(TESWORLD_WITH_NIF)
 	set(BUILD_TESTING ${BUILD_TESTING_SAVED})
 
 	add_library(tesworld_nif STATIC
+		src/nif/NifCollision.cpp
 		src/nif/NifReader.cpp
 		src/nif/NifTextureRewrite.cpp
 		src/nif/NifWriter.cpp
