@@ -69,7 +69,8 @@ if(TESWORLD_WITH_ATLAS)
 endif()
 if(TESWORLD_WITH_NIF)
 	tesworld_test(tesworld_nif_tests NifTests.cpp)
-	target_link_libraries(tesworld_nif_tests PRIVATE tesworld_nif)
+	# nifly makes the files the writer has no part in: skinned shapes and effects.
+	target_link_libraries(tesworld_nif_tests PRIVATE tesworld_nif nifly)
 	# Compares WriteNif with the nifly writer it replaced, an internal of tesworld::nif.
 	tesworld_test(tesworld_nif_writer_tests NifWriterTests.cpp)
 	target_link_libraries(tesworld_nif_writer_tests PRIVATE tesworld_nif)

@@ -8,6 +8,9 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <sstream>
+
+#include <NifFile.hpp>
 
 using namespace tesworld;
 using namespace tesworld::nif;
@@ -31,10 +34,90 @@ namespace
 		shape.shader.textures[1] = "textures\\lod\\rock_n.dds";
 		return shape;
 	}
+
+	std::vector<std::uint8_t> Saved(nifly::NifFile& a_nif)
+	{
+		std::ostringstream output(std::ios::binary);
+		assert(a_nif.Save(output) == 0);
+		const auto text = output.str();
+		return { text.begin(), text.end() };
+	}
+
+	// The writer makes neither skinned shapes nor effects, so nifly does.
+	void TestPosing()
+	{
+		nifly::NifFile nif;
+		nif.Create(nifly::NiVersion::getSSE());
+		nifly::MatTransform hip, hand;
+		hip.translation = { 0, 0, 50 };
+		hand.translation = { 20, 0, 0 };
+		auto* parent = nif.AddNode("Hip", hip);
+		auto* child = nif.AddNode("Hand", hand, parent);
+		const std::vector<nifly::Vector3> positions{ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } }, normals{ { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 } };
+		const std::vector<nifly::Vector2> uvs(3);
+		const std::vector<nifly::Triangle> triangles{ { 0, 1, 2 } };
+		auto* shape = nif.CreateShapeFromData("Glove", &positions, &triangles, &uvs, &normals);
+		nif.CreateSkinning(shape);
+		std::vector<int> bones{ static_cast<int>(nif.GetBlockID(parent)), static_cast<int>(nif.GetBlockID(child)) };
+		nif.SetShapeBoneIDList(shape, bones);
+		nifly::MatTransform none, fromHand;
+		fromHand.translation = { 0, 0, -10 };
+		nif.SetShapeTransformSkinToBone(shape, 0, none);
+		nif.SetShapeTransformSkinToBone(shape, 1, fromHand);
+		// One vertex by each bone, and one halfway between them.
+		const std::vector<std::pair<std::vector<std::uint8_t>, std::vector<float>>> weights{ { { 0 }, { 1.0f } }, { { 1 }, { 1.0f } }, { { 0, 1 }, { 0.5f, 0.5f } } };
+		for (std::uint16_t vertex = 0; vertex < 3; ++vertex) {
+			auto [ids, amounts] = weights[vertex];
+			nif.SetShapeVertWeights("Glove", vertex, ids, amounts);
+		}
+		nif.UpdateSkinPartitions(shape);
+		const auto bytes = Saved(nif);
+
+		std::string error;
+		const auto stored = ReadModel(bytes, &error), posed = ReadModel(bytes, &error, true);
+		assert(stored && stored->shapes.size() == 1 && stored->shapes[0].skinned && posed && posed->shapes.size() == 1);
+		const auto at = [](const Vec3& a_point, float x, float y, float z) { return Near(a_point.x, x, 0.02f) && Near(a_point.y, y, 0.02f) && Near(a_point.z, z, 0.02f); };
+		// Only asked for: LOD reads them as stored.
+		assert(at(stored->shapes[0].positions[0], 0, 0, 0) && at(stored->shapes[0].positions[1], 1, 0, 0) && at(stored->shapes[0].positions[2], 0, 1, 0));
+		assert(at(posed->shapes[0].positions[0], 0, 0, 50) && at(posed->shapes[0].positions[1], 21, 0, 40) && at(posed->shapes[0].positions[2], 10, 1, 45));
+		assert(Near(posed->shapes[0].normals[2].z, 1.0f, 0.02f));
+	}
+
+	void TestEffect()
+	{
+		nifly::NifFile nif;
+		nif.Create(nifly::NiVersion::getSSE());
+		const std::vector<nifly::Vector3> positions{ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		const std::vector<nifly::Vector2> uvs(3);
+		const std::vector<nifly::Triangle> triangles{ { 0, 1, 2 } };
+		auto* shape = nif.CreateShapeFromData("Flame", &positions, &triangles, &uvs);
+		auto effect = std::make_unique<nifly::BSEffectShaderProperty>();
+		effect->sourceTexture.get() = "textures\\flame.dds";
+		effect->greyscaleTexture.get() = "textures\\gradient.dds";
+		effect->baseColor = nifly::Color4(0.1f, 0.2f, 0.3f, 0.4f);
+		effect->baseColorScale = 2.5f;
+		effect->falloffStartAngle = 0.9f;
+		effect->falloffStopAngle = 0.3f;
+		effect->falloffStartOpacity = 1.0f;
+		effect->falloffStopOpacity = 0.25f;
+		auto& header = nif.GetHeader();
+		header.ReplaceBlock(shape->ShaderPropertyRef()->index, std::move(effect));
+
+		std::string error;
+		const auto model = ReadModel(Saved(nif), &error);
+		assert(model && model->shapes.size() == 1);
+		const auto& shader = model->shapes[0].shader;
+		assert(shader.kind == ShaderKind::Effect && shader.effectTexture == "textures\\flame.dds" && shader.effectPalette == "textures\\gradient.dds");
+		assert(Near(shader.effectColor.x, 0.1f) && Near(shader.effectColor.w, 0.4f) && Near(shader.effectColorScale, 2.5f));
+		assert(Near(shader.effectFalloff.x, 0.9f) && Near(shader.effectFalloff.y, 0.3f) && Near(shader.effectFalloff.z, 1.0f) && Near(shader.effectFalloff.w, 0.25f));
+	}
 }
 
 int main()
 {
+	TestPosing();
+	TestEffect();
+
 	// A block like an object LOD BTO: a node placed at the quad, a multibound node holding a segmented shape.
 	OutNode root{ .type = NodeType::NiNode, .name = "obj" };
 	OutNode bound{ .type = NodeType::BSMultiBoundNode, .name = "", .multiBound = AxisAlignedBox{ { 50, 50, 10 }, { 50, 50, 10 } }, .cullingMode = 1 };

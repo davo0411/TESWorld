@@ -34,6 +34,13 @@ namespace tesworld::nif
 		std::array<std::string, kTextureSlots> textures{};
 		// The effect shader's source texture, when kind is Effect.
 		std::string effectTexture;
+		// The rest of an effect's look: a texture whose colours (or opacity) the source's brightness picks, when the flags ask
+		// for it, the colour both are times, and how the opacity falls off with the angle seen at: the cosines where it starts
+		// and stops, then the opacities there.
+		std::string effectPalette;
+		Vec4 effectColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+		float effectColorScale{ 1.0f };
+		Vec4 effectFalloff{ 1.0f, 1.0f, 1.0f, 1.0f };
 		Vec2 uvOffset{};
 		Vec2 uvScale{ 1.0f, 1.0f };
 		std::uint32_t textureClampMode{ 3 };
@@ -95,7 +102,9 @@ namespace tesworld::nif
 		std::uint32_t skippedShapes{ 0 };
 	};
 
-	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr);
+	// Skinned shapes' vertices are in a space of each shape's own. a_posed puts them where the model's own bones hold them,
+	// so an outfit's parts are together; without it they're as stored.
+	[[nodiscard]] std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error = nullptr, bool a_posed = false);
 
 	// Raw-file observations, including blocks not represented by the static triangle reader. No export or mutation.
 	struct InspectedBlock

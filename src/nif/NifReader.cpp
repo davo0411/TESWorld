@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
+#include <unordered_map>
 #include <set>
 #include <spanstream>
 #include <stdexcept>
@@ -74,6 +76,10 @@ namespace tesworld::nif
 					shader.uvScale = { effect->uvScale.u, effect->uvScale.v };
 					shader.textureClampMode = effect->textureClampMode;
 					shader.effectTexture = effect->sourceTexture.get();
+					shader.effectPalette = effect->greyscaleTexture.get();
+					shader.effectColor = { effect->baseColor.r, effect->baseColor.g, effect->baseColor.b, effect->baseColor.a };
+					shader.effectColorScale = effect->baseColorScale;
+					shader.effectFalloff = { effect->falloffStartAngle, effect->falloffStopAngle, effect->falloffStartOpacity, effect->falloffStopOpacity };
 				} else {
 					shader.kind = ShaderKind::Other;
 				}
@@ -92,7 +98,59 @@ namespace tesworld::nif
 			return shader;
 		}
 
-		void ReadShape(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const Transform& a_toModel, Model& a_model)
+		using NodeTransforms = std::map<const nifly::NiObject*, Transform>;
+
+		void PlaceNodes(nifly::NifFile& a_nif, nifly::NiNode* a_node, const Transform& a_toModel, NodeTransforms& a_nodes, int a_depth)
+		{
+			if (a_depth > 64 || !a_nodes.emplace(a_node, a_toModel).second) return;
+			for (auto& child : a_node->childRefs) {
+				if (auto* node = a_nif.GetHeader().GetBlock<nifly::NiNode>(child)) PlaceNodes(a_nif, node, a_toModel * FromNifly(node->GetTransformToParent()), a_nodes, a_depth + 1);
+			}
+		}
+
+		// Moves a skinned shape from its own space to the model's: each vertex by its bones, as they stand in the file.
+		// A vertex whose bones aren't in the file stays as it is stored.
+		void Pose(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const NodeTransforms& a_nodes, Shape& a_result)
+		{
+			auto& header = a_nif.GetHeader();
+			auto* skin = header.GetBlock<nifly::NiBoneContainer>(a_shape->SkinInstanceRef());
+			if (!skin) return;
+			struct Posed
+			{
+				Vec3 position, normal, tangent, bitangent;
+				float weight{ 0.0f };
+			};
+			std::vector<Posed> posed(a_result.positions.size());
+			std::uint32_t index = 0;
+			for (auto& ref : skin->boneRefs) {
+				const auto bone = index++;
+				const auto node = a_nodes.find(ref.IsEmpty() ? nullptr : header.GetBlock<nifly::NiObject>(ref.index));
+				nifly::MatTransform toBone;
+				std::unordered_map<std::uint16_t, float> weights;
+				if (node == a_nodes.end() || !a_nif.GetShapeTransformSkinToBone(a_shape, bone, toBone) || a_nif.GetShapeBoneWeights(a_shape, bone, weights) == 0) continue;
+				const auto transform = node->second * FromNifly(toBone);
+				for (const auto& [vertex, weight] : weights) {
+					if (vertex >= posed.size()) continue;
+					auto& p = posed[vertex];
+					p.position = p.position + transform.Apply(a_result.positions[vertex]) * weight;
+					if (!a_result.normals.empty()) p.normal = p.normal + transform.RotateVector(a_result.normals[vertex]) * weight;
+					if (!a_result.tangents.empty()) p.tangent = p.tangent + transform.RotateVector(a_result.tangents[vertex]) * weight;
+					if (!a_result.bitangents.empty()) p.bitangent = p.bitangent + transform.RotateVector(a_result.bitangents[vertex]) * weight;
+					p.weight += weight;
+				}
+			}
+			for (std::size_t i = 0; i < posed.size(); ++i) {
+				const auto& p = posed[i];
+				if (p.weight < 1e-3f) continue;
+				a_result.positions[i] = p.position * (1.0f / p.weight);
+				if (!a_result.normals.empty()) a_result.normals[i] = Normalize(p.normal);
+				if (!a_result.tangents.empty()) a_result.tangents[i] = Normalize(p.tangent);
+				if (!a_result.bitangents.empty()) a_result.bitangents[i] = Normalize(p.bitangent);
+			}
+		}
+
+		// a_nodes: where the model's nodes are, to pose skinned shapes by; null to leave them as stored.
+		void ReadShape(nifly::NifFile& a_nif, nifly::NiShape* a_shape, const Transform& a_toModel, Model& a_model, const NodeTransforms* a_nodes)
 		{
 			std::vector<nifly::Vector3> positions;
 			std::vector<nifly::Triangle> triangles;
@@ -150,10 +208,11 @@ namespace tesworld::nif
 				++a_model.skippedShapes;
 				return;
 			}
+			if (shape.skinned && a_nodes) Pose(a_nif, a_shape, *a_nodes, shape);
 			a_model.shapes.push_back(std::move(shape));
 		}
 
-		void Walk(nifly::NifFile& a_nif, nifly::NiAVObject* a_object, const Transform& a_parentToModel, Model& a_model, int a_depth)
+		void Walk(nifly::NifFile& a_nif, nifly::NiAVObject* a_object, const Transform& a_parentToModel, Model& a_model, int a_depth, const NodeTransforms* a_nodes)
 		{
 			if (!a_object || a_depth > 64) {
 				return;
@@ -166,7 +225,7 @@ namespace tesworld::nif
 				return;
 			}
 			if (auto* shape = dynamic_cast<nifly::NiShape*>(a_object)) {
-				ReadShape(a_nif, shape, a_parentToModel, a_model);
+				ReadShape(a_nif, shape, a_parentToModel, a_model, a_nodes);
 				return;
 			}
 			if (auto* node = dynamic_cast<nifly::NiNode*>(a_object)) {
@@ -174,7 +233,7 @@ namespace tesworld::nif
 				// A switch node shows one child at a time; LOD takes the first.
 				const bool firstOnly = std::string_view(node->GetBlockName()) == "NiSwitchNode";
 				for (auto& child : node->childRefs) {
-					Walk(a_nif, a_nif.GetHeader().GetBlock<nifly::NiAVObject>(child), toModel, a_model, a_depth + 1);
+					Walk(a_nif, a_nif.GetHeader().GetBlock<nifly::NiAVObject>(child), toModel, a_model, a_depth + 1, a_nodes);
 					if (firstOnly) {
 						break;
 					}
@@ -270,7 +329,7 @@ namespace tesworld::nif
 		}
 	}
 
-	std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error)
+	std::optional<Model> ReadModel(std::span<const std::uint8_t> a_bytes, std::string* a_error, bool a_posed)
 	{
 		try {
 			std::ispanstream stream(std::span<const char>(reinterpret_cast<const char*>(a_bytes.data()), a_bytes.size()));
@@ -282,8 +341,10 @@ namespace tesworld::nif
 			Model model;
 			// A placed reference replaces its model root's transform with its own, so the root's is never applied.
 			if (auto* root = nif.GetRootNode()) {
+				NodeTransforms nodes;
+				if (a_posed) PlaceNodes(nif, root, Transform{}, nodes, 0);
 				for (auto& child : root->childRefs) {
-					Walk(nif, nif.GetHeader().GetBlock<nifly::NiAVObject>(child), Transform{}, model, 1);
+					Walk(nif, nif.GetHeader().GetBlock<nifly::NiAVObject>(child), Transform{}, model, 1, a_posed ? &nodes : nullptr);
 				}
 			}
 			return model;
