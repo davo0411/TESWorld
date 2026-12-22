@@ -27,7 +27,7 @@ namespace tesworld::texture
 
 		Vec4 DiffuseTexel(const TerrainMaterialSample& a_sample, const WorldTerrain& a_terrain, const TerrainBakeSettings& a_settings, Vec2 a_position)
 		{
-			Vec3 colour = a_sample.valid ? a_sample.albedo : a_settings.fallbackAlbedo;
+			Vec3 colour = a_sample.albedo;
 			if (a_settings.vertexColors) {
 				const auto tint = LatticeBilinear(a_position.x, a_position.y, [&](std::int32_t gx, std::int32_t gy) { return a_terrain.ColorAt(gx, gy); });
 				colour = { colour.x * tint.x, colour.y * tint.y, colour.z * tint.z };

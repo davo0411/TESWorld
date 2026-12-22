@@ -23,8 +23,6 @@ namespace tesworld::texture
 		// colour * gain + bias, after the tint.
 		float gain{ 1.0f };
 		float bias{ 0.0f };
-		// Where no layer paints.
-		Vec3 fallbackAlbedo{ 0.45f, 0.42f, 0.36f };
 	};
 
 	struct TerrainBakeRequest

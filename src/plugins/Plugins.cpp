@@ -3174,19 +3174,7 @@ namespace tesworld
 			TerrainWorldBuildResult& result)
 		{
 		TW_ZONE("BuildTerrainMaterial");
-		result.layers.push_back(TerrainLayer{
-			.landTextureFormID = FormID{},
-			.textureSetFormID = FormID{},
-			.textureSetEditorID = {},
-			.diffusePath = "textures\\_land_default.dds",
-			.normalPath = {},
-			.heightPath = {},
-			.rmaosPath = {},
-			.uvScale = kSkyrimDefaultTerrainLayerUvScale,
-			.materialFlags = 0,
-		});
 		std::unordered_map<FormID, std::uint32_t, FormIDHash> terrainLayerByLandTexture;
-		terrainLayerByLandTexture.emplace(FormID{}, 0);
 		const auto getLayerIndex = [&](FormID landTextureFormID) -> std::uint32_t {
 			if (const auto it = terrainLayerByLandTexture.find(landTextureFormID); it != terrainLayerByLandTexture.end()) {
 				return it->second;
@@ -3208,6 +3196,8 @@ namespace tesworld
 			terrainLayerByLandTexture.emplace(landTextureFormID, index);
 			return index;
 		};
+		// The default land texture comes first: ground no LAND paints shows it.
+		getLayerIndex(SwapLandTexture(kSkyrimDefaultLandTextureFormID, a_swaps));
 
 		// Each quadrant's own layers and their weights on its 17x17 lattice.
 		std::unordered_map<TerrainQuadrantPaintKey, FinalizedTerrainQuadrantLayers, TerrainQuadrantPaintKeyHash> finalizedLayersByQuadrant;

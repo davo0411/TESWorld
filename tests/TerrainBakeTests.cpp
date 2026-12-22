@@ -46,6 +46,8 @@ namespace
 		shard.textureSets.push_back(TextureSetInfo{ .formID = FormID{ 0x11 }, .editorID = "Rock", .texturePaths = { "landscape\\rock.dds", "landscape\\rock_n.dds" } });
 		shard.landTextures.push_back(LandTextureInfo{ .formID = FormID{ 0x20 }, .textureSetFormID = FormID{ 0x10 } });
 		shard.landTextures.push_back(LandTextureInfo{ .formID = FormID{ 0x21 }, .textureSetFormID = FormID{ 0x11 } });
+		shard.textureSets.push_back(TextureSetInfo{ .formID = FormID{ 0x12 }, .editorID = "Dirt", .texturePaths = { "landscape\\dirt.dds" } });
+		shard.landTextures.push_back(LandTextureInfo{ .formID = kSkyrimDefaultLandTextureFormID, .textureSetFormID = FormID{ 0x12 } });
 		for (std::int32_t cell = 0; cell < 2; ++cell) {
 			shard.cells.push_back(CellInfo{ .formID = FormID{ static_cast<std::uint32_t>(0x100 + cell) }, .worldFormID = FormID{ 0x3C }, .gridX = cell, .gridY = 0 });
 			LandInfo land{};
@@ -101,6 +103,7 @@ int main()
 	std::filesystem::remove_all(root);
 	WriteTexture(root / "textures" / "landscape" / "grass.dds", { 0.2f, 0.6f, 0.2f, 1.0f }, 1);
 	WriteTexture(root / "textures" / "landscape" / "rock.dds", { 0.5f, 0.45f, 0.4f, 1.0f }, 2);
+	WriteTexture(root / "textures" / "landscape" / "dirt.dds", { 0.3f, 0.25f, 0.2f, 1.0f }, 5);
 	// Normal maps as Skyrim writes them (OpenGL, green up), leaning about.
 	WriteTexture(root / "textures" / "landscape" / "grass_n.dds", { 0.6f, 0.5f, 0.9f, 1.0f }, 3);
 	WriteTexture(root / "textures" / "landscape" / "rock_n.dds", { 0.4f, 0.6f, 0.85f, 1.0f }, 4);
@@ -131,6 +134,15 @@ int main()
 		const TerrainBakeRequest request{ .origin = { 0.0f, 0.0f }, .extent = 8192.0f, .diffuseSize = 48, .normalSize = 48, .diffuseFormat = Format::RGBA8,
 			.normalFormat = Format::RGBA8 };
 		assert(Level0(Bake(*baker, request, false)).rgba == both.rgba && Level0(Bake(*baker, request, true)).rgba == bothNormal.rgba);
+	}
+
+	// Cells without LAND show the default land texture's colour, with the bake's gain and no tint.
+	{
+		Image diffuse(8, 8);
+		BakeTerrainImages(material, world, settings, { 40960.0f, 40960.0f }, 4096.0f, &diffuse, nullptr);
+		const auto texel = diffuse.Texel(3, 3);
+		const auto near = [&](float a_value, float a_colour) { return std::abs(a_value - (a_colour * settings.gain + settings.bias)) < 0.06f; };
+		assert(near(texel.x, 0.3f) && near(texel.y, 0.25f) && near(texel.z, 0.2f));
 	}
 
 	// Blocks a GPU encoded go back into the DDS EncodeDds would have written.

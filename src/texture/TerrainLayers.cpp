@@ -28,11 +28,6 @@ namespace tesworld::texture
 			       a_path.find("\\lod\\") != std::string_view::npos;
 		}
 
-		bool IsDefaultFallbackTexturePath(std::string_view a_path)
-		{
-			return a_path == "textures\\_land_default.dds";
-		}
-
 		struct Wanted
 		{
 			bool normal{ false };
@@ -88,7 +83,7 @@ namespace tesworld::texture
 					if (!derivedRmaos.empty() && a_files.Exists(derivedRmaos)) rmaos = derivedRmaos;
 				}
 			}
-			if (!diffuse.empty() && !IsDefaultFallbackTexturePath(diffuse)) {
+			if (!diffuse.empty()) {
 				if (IsTerrainLodTexturePath(diffuse)) {
 					warn("ignoring terrain-LOD-looking diffuse texture '" + diffuse + "' of LTEX " + source.landTextureFormID.ToString());
 				} else {

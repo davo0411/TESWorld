@@ -56,6 +56,7 @@ namespace tesworld::texture
 
 	struct TerrainMaterialSample
 	{
+		// Unpainted() where it isn't valid.
 		Vec3 albedo{ 0.0f, 0.0f, 0.0f };
 		// In the terrain's tangent space: x east, y north, z away from the ground. Turn it with TerrainBasis.
 		Vec3 normal{ 0.0f, 0.0f, 1.0f };
@@ -73,6 +74,8 @@ namespace tesworld::texture
 
 		// The material at a Skyrim position, filtered over a square texel a_texelWorldSize units wide.
 		[[nodiscard]] TerrainMaterialSample Evaluate(Vec2 a_position, float a_texelWorldSize) const;
+		// What ground no layer paints shows, such as a cell's without LAND: the default land texture's mean colour.
+		[[nodiscard]] Vec3 Unpainted() const { return _unpainted; }
 		[[nodiscard]] const std::vector<TerrainLayerTextures>& Layers() const { return _layers; }
 		[[nodiscard]] const TerrainWorldBuildResult& Terrain() const { return _terrain; }
 		[[nodiscard]] const TerrainMaterialSettings& Settings() const { return _settings; }
@@ -83,6 +86,7 @@ namespace tesworld::texture
 		const TerrainWorldBuildResult& _terrain;
 		std::vector<TerrainLayerTextures> _layers;
 		TerrainMaterialSettings _settings;
+		Vec3 _unpainted;
 		std::unordered_map<std::uint64_t, std::size_t> _regionIndex;
 	};
 

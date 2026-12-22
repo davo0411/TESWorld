@@ -226,12 +226,28 @@ namespace tesworld::texture
 		{
 			return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a_x)) << 32) | static_cast<std::uint32_t>(a_y);
 		}
+
+		// The mean of a layer's colour, from its smallest level, or the colour it has without a texture.
+		Vec3 MeanColor(const TerrainLayerTextures& a_layer)
+		{
+			if (!a_layer.diffuse || a_layer.diffuse->Empty()) return { a_layer.fallbackColor.x, a_layer.fallbackColor.y, a_layer.fallbackColor.z };
+			const auto& level = a_layer.diffuse->levels.back();
+			Vec3 sum{};
+			for (std::uint32_t y = 0; y < level.height; ++y) {
+				for (std::uint32_t x = 0; x < level.width; ++x) {
+					const auto texel = level.Texel(x, y);
+					sum = sum + Vec3{ texel.x, texel.y, texel.z };
+				}
+			}
+			return sum * (1.0f / static_cast<float>(level.width * level.height));
+		}
 	}
 
 	TerrainMaterial::TerrainMaterial(const TerrainWorldBuildResult& a_terrain, std::vector<TerrainLayerTextures> a_layers, TerrainMaterialSettings a_settings) :
 		_terrain(a_terrain),
 		_layers(std::move(a_layers)),
-		_settings(a_settings)
+		_settings(a_settings),
+		_unpainted(MeanColor(_layers.empty() ? TerrainLayerTextures{} : _layers.front()))
 	{
 		TW_ZONE("TerrainMaterial index");
 		_regionIndex.reserve(a_terrain.regions.size());
@@ -272,7 +288,7 @@ namespace tesworld::texture
 
 	TerrainMaterialSample TerrainMaterial::Evaluate(Vec2 a_position, float a_texelWorldSize) const
 	{
-		TerrainMaterialSample result;
+		TerrainMaterialSample result{ .albedo = _unpainted };
 		const auto regionX = static_cast<std::int32_t>(std::floor(a_position.x / kTerrainRegionSize));
 		const auto regionY = static_cast<std::int32_t>(std::floor(a_position.y / kTerrainRegionSize));
 		const auto found = _regionIndex.find(RegionKey(regionX, regionY));

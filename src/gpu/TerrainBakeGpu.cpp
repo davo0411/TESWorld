@@ -457,9 +457,10 @@ namespace tesworld::texture
 							constants.extent = request.extent;
 							constants.gain = _settings.gain;
 							constants.bias = _settings.bias;
-							constants.fallbackR = _settings.fallbackAlbedo.x;
-							constants.fallbackG = _settings.fallbackAlbedo.y;
-							constants.fallbackB = _settings.fallbackAlbedo.z;
+							const auto unpainted = _cpuMaterials.at(request.material)->Unpainted();
+							constants.fallbackR = unpainted.x;
+							constants.fallbackG = unpainted.y;
+							constants.fallbackB = unpainted.z;
 							const auto dispatch = [&](std::uint32_t a_flags, std::uint32_t a_size) {
 								auto bake = constants;
 								bake.flags |= a_flags;
