@@ -3,10 +3,16 @@
 
 #include "tesworld/VisibilityGpu.h"
 
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
+
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace tesworld;
@@ -90,6 +96,29 @@ namespace
 		}
 	}
 
+	// Callers that take up every thread of their arena waiting on traces still get them: worldspaces do so at once.
+	void WaitingOnEveryThreadEnds()
+	{
+		constexpr int kThreads = 4;
+		try {
+			Context context;
+			oneapi::tbb::task_arena arena(kThreads);
+			std::atomic<int> waiting{ 0 };
+			arena.execute([&] {
+				oneapi::tbb::parallel_for(0, kThreads, [&](int) {
+					auto tracer = CreateVisibilityTracer(context, Ground(), Targets(), 0.0f);
+					++waiting;
+					// Holds this thread until the others have a tracer each too, if the machine has the threads.
+					const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+					while (waiting < kThreads && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+					const auto results = TraceAll(*tracer, std::vector<VisibilityGroup>(3, VisibilityGroup{ { { 50.0f, 320.0f, 10.0f } } }));
+					assert(results.size() == 3 && results[0].error.empty() && Visible(results[0], 0, 0) && !Visible(results[0], 7, 0)); }, oneapi::tbb::simple_partitioner{});
+			});
+		} catch (const UnsupportedError& e) {
+			std::cout << "no ray tracing, its tests skipped: " << e.what() << '\n';
+		}
+	}
+
 	// A GPU that fails part way calls back every group with the reason, for the caller to work out itself.
 	void AFailingGpuSaysSo()
 	{
@@ -113,6 +142,7 @@ namespace
 int main()
 {
 	TheWallHidesWhatIsBehindIt();
+	WaitingOnEveryThreadEnds();
 	AFailingGpuSaysSo();
 	std::cout << "tesworld visibility tests passed\n";
 	return 0;

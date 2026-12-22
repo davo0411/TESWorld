@@ -97,7 +97,8 @@ namespace tesworld::gpu
 				_samples((std::max)(a_targets.samples, 1u)),
 				_size(a_targets.size),
 				_radius(a_radius),
-				_queue(_gpu, kFrameSets, [this](Job a_job) { Unavailable(std::move(a_job), _queue.Failure()); })
+				// Finishes inline: callers wait for their traces on the job graph's threads.
+				_queue(_gpu, kFrameSets, [this](Job a_job) { Unavailable(std::move(a_job), _queue.Failure()); }, true)
 			{
 				const auto& support = _gpu.RayTracing();
 				if (!support.supported) throw UnsupportedError(_context.Describe() + " can't trace rays: it lacks " + support.missing);
